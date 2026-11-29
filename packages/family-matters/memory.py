@@ -220,6 +220,8 @@ class MemoryStore:
     def strength(m, now):
         if m.get("lesson"):
             return 1.0                                  # lessons are hardened: they do not fade
+        if m.get("pinned"):
+            return m["s"]                              # explicit user pin: no fade, no repression
         if m["dormant"]:
             return m["s"]
         g = GAMMA[m["c"]] ** (1.0 / (1.0 + m.get("slow", 0.0)))   # dream buffs slow the fade
@@ -235,7 +237,7 @@ class MemoryStore:
         """Anything that has faded below the line goes dormant (and stops fading)."""
         now = idx["beat"]
         for m in idx["m"].values():
-            if not m["dormant"]:
+            if not m["dormant"] and not m.get("pinned"):
                 s = self.strength(m, now)
                 if s < DORMANT:
                     m.update(s=s, t=now, dormant=True)
@@ -253,6 +255,8 @@ class MemoryStore:
         m.update(s=min(S_MAX, s + weight), t=now, dormant=False, uses=m["uses"] + 1, touch=now)
         if m.get("origin") in ("dream", "inherited") and m["uses"] >= self.confirm_uses:
             m["origin"], m["confirmed_at"] = "confirmed", now   # relied on while awake: now a real memory
+            if m.get("status") == "imagined":
+                m["status"] = "confirmed"
         if revived:
             m["revivals"] += 1
 
@@ -347,6 +351,8 @@ class MemoryStore:
                                     "inherited" if source.startswith("family:") else "waking"),
                          "fruitless": 0, "last_sampled": None,
                          "lesson": False, "nights_long": 0, "dream_links": 0}
+        if source in IMAGINED:
+            idx["m"][mid]["status"] = "imagined"       # quarantined from gossip until waking confirmation
         if source not in DREAM_SOURCES and not source.startswith("family:"):
             idx["pressure"] = idx.get("pressure", 0) + 1
         if vec is not None:
@@ -429,6 +435,58 @@ class MemoryStore:
         with open(os.path.join(self.root, "memories", f"{mid}.md")) as f:
             return f.read().rstrip("\n")
 
+    def inspect(self, mid):
+        """Full provenance on demand; gossip stays short and doesn't carry this metadata."""
+        idx = self._load()
+        if mid not in idx["m"]:
+            raise KeyError(f"no memory {mid}")
+        m = idx["m"][mid]
+        keys = ("src", "origin", "status", "uses", "spaced", "revivals", "born", "touch", "pinned",
+                "parents", "replaces", "superseded_by", "merged_into", "confirmed_by", "confirmed_at",
+                "aliases", "gloss", "verdict")
+        out = {"id": mid, "text": self.read(mid), "tier": self.tier(m),
+               "strength": round(self.strength(m, idx["beat"]), 3), "floor": round(m["floor"], 3)}
+        out.update({k: m[k] for k in keys if k in m})
+        out["why"] = ("pinned by the user" if m.get("pinned") else
+                      "hardened lesson" if m.get("lesson") else
+                      "confirmed by waking use" if m.get("origin") == "confirmed" else
+                      "imagined; awaiting waking confirmation" if m.get("status") == "imagined" else
+                      "inherited family context" if m.get("origin") == "inherited" else
+                      "remembered during a waking session")
+        return out
+
+    def pin(self, mid, pinned=True):
+        """Pinning stops fade, repression and attic cleanup until explicitly unpinned."""
+        with self._txn() as idx:
+            if mid not in idx["m"]:
+                raise KeyError(f"no memory {mid}")
+            m = idx["m"][mid]
+            now = idx["beat"]
+            if pinned:
+                self._reanchor(m, now)
+                m.update(pinned=True, dormant=False, touch=now)
+            else:
+                self._reanchor(m, now)                 # resume from here; do not apply missed decay retroactively
+                m["pinned"] = False
+                m["touch"] = now
+            return self._row(mid, m, now)
+
+    def forget(self, mid):
+        """Forget a memory and its superseded predecessors. Everything goes to the restorable archive."""
+        with self._txn() as idx:
+            if mid not in idx["m"]:
+                raise KeyError(f"no memory {mid}")
+            gone, queue = [], [mid]
+            while queue:
+                k = queue.pop(0)
+                if k in idx["m"] and k not in gone:
+                    gone.append(k)
+                    queue.extend(idx["m"][k].get("replaces", []))
+            for t in idx.get("tensions", {}).values():
+                if t["status"] == "open" and {t["a"], t["b"]} & set(gone):
+                    t["status"] = f"resolved:forgotten:{mid}"
+            return self._remove(idx, gone, idx["beat"], forgotten=True)
+
     def _row(self, mid, m, now):
         r = {"id": mid, "tier": self.tier(m), "strength": round(self.strength(m, now), 3),
              "floor": round(m["floor"], 3), "uses": m["uses"], "revivals": m["revivals"], "head": m["head"]}
@@ -436,6 +494,8 @@ class MemoryStore:
             r["superseded_by"] = m["superseded_by"]
         if m.get("replaces"):
             r["replaces"] = list(m["replaces"])
+        if m.get("pinned"):
+            r["pinned"] = True
         return r
 
     def rows(self):
@@ -458,9 +518,10 @@ class MemoryStore:
         the rest, and imagined ones (poems, probes, excursions, predictions) none: recall finds them."""
         now = idx["beat"]
         active = [(self.strength(m, now), mid, m) for mid, m in idx["m"].items()     # replaced: never briefed
-                  if not m["dormant"] and not m.get("lesson") and not m.get("superseded_by") and not m.get("merged_into")]
+                  if (not m["dormant"] or m.get("pinned")) and not m.get("lesson")
+                  and not m.get("superseded_by") and not m.get("merged_into")]
         n_lessons = sum(1 for m in idx["m"].values() if m.get("lesson"))
-        active.sort(reverse=True, key=lambda x: x[0])
+        active.sort(reverse=True, key=lambda x: (x[2].get("pinned", False), x[0]))
         n_dormant = sum(m["dormant"] for m in idx["m"].values())
         imagined = [a for a in active if a[2].get("src") in IMAGINED and a[2].get("origin") != "confirmed"]
         ideas = [a for a in active if a[2].get("origin") == "dream" and a not in imagined]
@@ -471,7 +532,7 @@ class MemoryStore:
         lines = [f"beat {now} | {len(known)} active, " + (f"{n_night} ideas from nights, " if n_night else "")
                  + f"{n_dormant} repressed, {n_lessons} blessings-and-curses | strongest {len(shown)}:"]
         for s, mid, m in shown:
-            tag = " (idea, unconfirmed)" if m.get("origin") == "dream" else ""
+            tag = " (pinned)" if m.get("pinned") else " (idea, unconfirmed)" if m.get("origin") == "dream" else ""
             lines.append(f"{mid} {TIER[m['c']][:5]} {s:.2f}{tag}: {m['head'][:80]}")
         return "\n".join(lines)
 
@@ -896,7 +957,7 @@ class MemoryStore:
         now, protected = idx["beat"], self._protected(idx)
         gone = list(dict.fromkeys(g for g in idx.pop("pending_merge", []) if g in idx["m"]))
         for mid, m in idx["m"].items():
-            if not m["dormant"] or mid in protected or mid in gone or m.get("lesson"):
+            if not m["dormant"] or mid in protected or mid in gone or m.get("lesson") or m.get("pinned"):
                 continue
             grace = MIN_AGE * (1 + m["uses"] + 2 * m["revivals"])
             if m.get("origin") == "dream":                      # an unconfirmed dream idea is a hypothesis
@@ -904,14 +965,20 @@ class MemoryStore:
             idle = now - max(m.get("touch", m["t"]), m["t"])
             if (m.get("fruitless", 0) >= FRUITLESS_K and idle >= grace) or idle >= BACKSTOP * grace:
                 gone.append(mid)
-        if not gone:
-            return []
+        return self._remove(idx, gone, now) if gone else []
+
+    def _remove(self, idx, gone, now, forgotten=False):
+        """Archive and remove ids, rebuilding vector rows so retrieval indexes stay exact."""
+        gone = list(dict.fromkeys(k for k in gone if k in idx["m"]))
         with gzip.open(os.path.join(self.root, "archive.jsonl.gz"), "at") as f:
             for mid in gone:
                 m = idx["m"][mid]
-                f.write(json.dumps({"id": mid, "text": self.read(mid), "archived": now,
-                                    **{k: m.get(k) for k in ("born", "src", "origin", "uses", "revivals", "fruitless",
-                                                             "parents", "superseded_by", "merged_into", "kw")}}) + "\n")
+                row = {"id": mid, "text": self.read(mid), "archived": now,
+                       **{k: m.get(k) for k in ("born", "src", "origin", "uses", "revivals", "fruitless",
+                                                "parents", "superseded_by", "merged_into", "kw")}}
+                if forgotten:
+                    row["forgotten"] = now
+                f.write(json.dumps(row) + "\n")
         for mid in gone:
             del idx["m"][mid]
             p = os.path.join(self.root, "memories", f"{mid}.md")
@@ -929,388 +996,193 @@ class MemoryStore:
                 idx["m"][k]["vi"] = vi
                 if avi:
                     idx["m"][k]["avi"] = avi
+                elif "avi" in idx["m"][k]:
+                    del idx["m"][k]["avi"]
             with open(self._vec_path() + ".tmp", "wb") as f:
                 np.save(f, V)
             os.replace(self._vec_path() + ".tmp", self._vec_path())
+        for tid, t in idx.get("tensions", {}).items():
+            if tid in gone:
+                t["status"] = f"resolved:forgotten:{tid}" if forgotten else "resolved:archived"
+            for side in ("a", "b"):
+                if t[side] in gone:
+                    t[side] = None
         g = set(gone)
-        idx["dream_pairs"] = {k: v for k, v in idx.get("dream_pairs", {}).items()
-                              if v not in g and not (set(k.split("|")[:2]) & g)}
+        for m in idx["m"].values():
+            for field in ("parents", "replaces"):
+                if field in m:
+                    m[field] = [k for k in m[field] if k not in g]
+            for field in ("superseded_by", "merged_into", "confirmed_by"):
+                if m.get(field) in g:
+                    m.pop(field)
+        idx["dream_pairs"] = {k: v for k, v in idx.get("dream_pairs", {}).items() if v in idx["m"]}
+        idx["proposals"] = [p for p in idx.get("proposals", []) if not set(p) & g]
         return gone
 
-    def search_archive(self, cue, k=5):
-        """Keyword search of archived memories (cold storage: no vectors, no fading)."""
-        p = os.path.join(self.root, "archive.jsonl.gz")
-        if not os.path.exists(p):
+    def search_archive(self, query="", limit=20):
+        path = os.path.join(self.root, "archive.jsonl.gz")
+        if not os.path.exists(path):
             return []
-        ckw = keywords(cue)
-        with gzip.open(p, "rt") as f:
-            rows = [json.loads(l) for l in f if l.strip()]
-        scored = sorted(((overlap(ckw, r["kw"]), r) for r in rows), key=lambda x: -x[0])
-        return [{"id": r["id"], "score": round(s, 2), "text": r["text"]} for s, r in scored[:k] if s > 0]
+        q = keywords(query)
+        out = []
+        with gzip.open(path, "rt") as f:
+            for line in f:
+                r = json.loads(line)
+                if not query or (q and len(q & keywords(r["text"])) / len(q) >= 0.5):
+                    out.append(r)
+        return out[-limit:][::-1]
 
-    def restore(self, archived_id):
-        """Bring an archived memory back as a new short-term memory. Returns the new id."""
-        with gzip.open(os.path.join(self.root, "archive.jsonl.gz"), "rt") as f:
-            row = next((json.loads(l) for l in f if f'"id": "{archived_id}"' in l), None)
-        if row is None:
-            raise KeyError(archived_id)
-        return self.remember(row["text"], 0.6, source=f"restored:{archived_id}")
-
-    # ============================================================ poem-making
-    #
-    # Not sense-making. Distant memories (different topics, different sources, lessons
-    # included, optional domain text) are handed to a poet that proposes MANY candidates
-    # for each figure and alias, each with a likelihood: the model's own token log-probs,
-    # its verbalized probability, or (offline) word frequency. The engine refuses the
-    # likely: the more probable half of every candidate set is excluded outright, and the
-    # least probable survivor that still passes the precision gate is kept. Language
-    # moves away from the model's mode, never toward it, without losing its referent.
-    #   figure   a structural analogy, stored as a memory (a hypothesis until agents use it)
-    #   alias    an expressive handle, kept only if it points unambiguously back to its memory
-    #   gloss    a precise restatement (precision, not surprise: gated the same way)
-    #   probe    a question testing where a memory or lesson stops holding
-    #   verse    a few lines, kept in poems.md (the last 12)
-    def compose(self, poet, pairs=4, rng=None, domain=None, scorer=None, plan=None):
-        """Poem-making. `plan` (the "plan" a previous compose returned) uses exactly those pairs."""
-        rng = rng or random.Random()
-        scorer = scorer or word_commonness
-        domain = list(domain or [])
-        report = {"pairs": 0, "figures": [], "aliases": [], "rejected_aliases": [], "glosses": 0,
-                  "probes": [], "verses": 0, "excluded_as_likely": 0, "plan": []}
-        # 1. choose distant pairs (under the lock)
-        with self._lock():
-            idx = self._load()
-            ms = idx["m"]
-            pool = [k for k, m in ms.items() if m.get("src") not in IMAGINED]   # memories, lessons, dormant
-            if len(pool) + len(domain) < 2:
-                return dict(report, report="nothing to compose from")
-            V = self._vectors().astype(np.float32) if self.emb else None
-            sim = self._sim_fn(idx, V)
-            cands = []
-            for _ in range(pairs * 15 if plan is None else 0):
-                a = rng.choice(pool)
-                if domain and rng.random() < 0.3:
-                    cands.append((0.0, a, f"domain:{rng.randrange(len(domain))}"))
-                    continue
-                b = rng.choice(pool)
-                if a != b and not self._kin(idx, a, b):
-                    cands.append((sim(a, b), a, b))
-            cands.sort(key=lambda x: x[0])                     # most disparate first
-            chosen, used = [], set()
-            for s, a, b in cands:
-                if len(chosen) < pairs and a not in used and b not in used:
-                    chosen.append((s, a, b)); used |= {a, b}
-            if plan is not None:
-                live = lambda k: (k in ms) if not k.startswith("domain:") else int(k.split(":")[1]) < len(domain)
-                chosen = [(s, a, b) for s, a, b in plan if live(a) and live(b)]
-            report["plan"] = [[s, a, b] for s, a, b in chosen]
-            snap = {}
-            for _, a, b in chosen:
-                for k in (a, b):
-                    if k.startswith("domain:"):
-                        snap[k] = {"id": k, "text": domain[int(k.split(":")[1])], "tier": "domain",
-                                   "src": "domain", "aliases": [], "lesson": False}
-                    else:
-                        snap[k] = {"id": k, "text": self.read(k), "tier": self.tier(ms[k]), "src": ms[k]["src"],
-                                   "aliases": ms[k].get("aliases", []), "lesson": bool(ms[k].get("lesson"))}
-        report["pairs"] = len(chosen)
-        # 2. compose (no lock: the poet may be an LLM); embed every candidate up front
-        works = []
-        for s, a, b in chosen:
-            w = poet(snap[a], snap[b], s)
-            if not w:
-                continue
-            w["figures"] = _ranked_off_mode(w.get("figures"), scorer)
-            w["aliases"] = {side: _ranked_off_mode(c, scorer) for side, c in (w.get("aliases") or {}).items()}
-            report["excluded_as_likely"] += w["figures"].excluded + sum(c.excluded for c in w["aliases"].values())
-            texts = list(w["figures"]) + [t for c in w["aliases"].values() for t in c] + \
-                [t for t in (w.get("glosses") or {}).values() if t] + [t for t in (w.get("probes") or {}).values() if t]
-            vecs = self.emb.encode(texts, "memory") if (self.emb and texts) else [None] * len(texts)
-            w["_vec"] = dict(zip(texts, vecs))
-            works.append((a, b, w))
-        # 3. apply (under the lock)
+    def restore(self, mid):
+        """Bring an archived memory back as a new short-term memory, keeping its provenance."""
+        hits = [r for r in self.search_archive() if r["id"] == mid]
+        if not hits:
+            raise KeyError(f"no archived memory {mid}")
+        r = hits[-1]
+        new = self.remember(r["text"], 0.6, source=f"restored:{mid}")
         with self._txn() as idx:
-            now = idx["beat"]
-            for a, b, w in works:
-                ids = {"A": a, "B": b}
-                real = [k for k in (a, b) if k in idx["m"]]
-                kept_any = False
-                if w["figures"]:
-                    fig = w["figures"][0]                      # least likely of the unlikely half
-                    report["figures"].append(self._add(idx, fig, 0.4, "poem", real, w["_vec"].get(fig)))
-                    kept_any = True
-                for side, ranked in w["aliases"].items():
-                    target = ids.get(side)
-                    if target not in idx["m"]:
-                        continue
-                    pick = next((t for t in ranked if self._precise(idx, target, t, w["_vec"].get(t))), None)
-                    if pick:
-                        self._attach_alias(idx, target, pick, w["_vec"].get(pick))
-                        report["aliases"].append((target, pick)); kept_any = True
-                    elif ranked:
-                        report["rejected_aliases"].append((target, list(ranked)[:3]))
-                for side, gloss in (w.get("glosses") or {}).items():
-                    target = ids.get(side)
-                    if target in idx["m"] and gloss and self._precise(idx, target, gloss, w["_vec"].get(gloss)):
-                        idx["m"][target]["gloss"] = gloss
-                        report["glosses"] += 1
-                for side, probe in (w.get("probes") or {}).items():
-                    target = ids.get(side)
-                    if target in idx["m"] and probe:
-                        report["probes"].append(self._add(idx, probe, 0.5, "probe", [target], w["_vec"].get(probe)))
-                if w.get("verse"):
-                    idx.setdefault("poems", []).append({"beat": now, "verse": w["verse"],
-                                                        "from": [snap[a]["text"][:60], snap[b]["text"][:60]]})
-                    idx["poems"] = idx["poems"][-12:]
-                    report["verses"] += 1
-                if kept_any:
-                    for k in real:
-                        self._dream_buff(idx["m"][k], now, float(w.get("score", 0.6)))
-            poems, composed = idx.get("poems", []), idx.get("composed", [])
-        self._write_poems(poems, composed)
-        report["report"] = (f"composed from {report['pairs']} disparate pairs: {len(report['figures'])} figures, "
-                            f"{len(report['aliases'])} aliases kept ({len(report['rejected_aliases'])} memories had no "
-                            f"candidate precise enough), {report['excluded_as_likely']} candidates refused as too likely, "
-                            f"{report['glosses']} glosses, {len(report['probes'])} probes, {report['verses']} verses")
-        return report
+            m = idx["m"][new]
+            m["origin"] = "waking"                 # the user's explicit restore is waking authority
+            m["parents"] = [p for p in r.get("parents") or [] if p in idx["m"]]
+        return new
 
-    def _precise(self, idx, target, phrase, vec):
-        """A new name must point back to its own memory: nearest of all, by a margin.
-        With keywords, a phrase that overlaps nothing at all is new vocabulary and unambiguous."""
-        if vec is not None:
-            V = self._vectors().astype(np.float32)
-            sims = {k: max([float(V[m["vi"]] @ vec)] + [float(V[r] @ vec) for r in m.get("avi", [])])
-                    for k, m in idx["m"].items() if "vi" in m and (k == target or m.get("src") not in IMAGINED)}
-            best = sorted(sims.items(), key=lambda kv: -kv[1])
-            if not best or best[0][0] != target:
-                return False
-            return len(best) == 1 or best[0][1] - best[1][1] >= PRECISION_MARGIN
-        kw = keywords(phrase)
-        scores = {k: overlap(kw, m["kw"]) for k, m in idx["m"].items()
-                  if k == target or m.get("src") not in IMAGINED}             # poems are not referents
-        top = max(scores.values(), default=0)
-        if top == 0:
-            return True
-        return scores.get(target, 0) == top and sum(v == top for v in scores.values()) == 1
-
-    def _attach_alias(self, idx, target, alias, vec):
-        m = idx["m"][target]
-        m.setdefault("aliases", []).append(alias)
-        m["kw"] = sorted(set(m["kw"]) | keywords(alias))
-        if vec is not None:
-            m.setdefault("avi", []).append(self._append_vector(vec))
-
-    def describe(self, mid):
-        """The memory with its renewed language: aliases (expressive) and gloss (precise)."""
-        m = self._load()["m"][mid]
-        out = self.read(mid)
-        if m.get("src") in IMAGINED and m.get("origin") != "confirmed":
-            out = "(imagined, unconfirmed) " + out
-        if m.get("aliases"):
-            out += f"  [aka: {'; '.join(m['aliases'])}]"
-        if m.get("gloss"):
-            out += f"  [precisely: {m['gloss']}]"
-        return out
-
-    def poems(self):
-        return self._load().get("poems", [])
-
-    # ============================================================ weaving
-    #
-    # Consolidation for poems. Each night's poem step leaves one-line figures scattered in memory,
-    # each about two unlikely memories. Weaving hands the unwoven figures (with the memories they
-    # came from) and the recent verses to a weaver that composes ONE longer poem from them: the
-    # figures read together, not in isolation. The woven figures are marked, so the next weave
-    # starts from fresh ones. A composed poem is not a memory and never a fact: it lives in
-    # idx["composed"] (the last WOVEN_KEEP) and poems.md, and later night steps can read it as a lens.
-    def weave(self, weaver, min_figures=2, max_figures=12, plan=None):
-        """weaver(figures, verses) -> {"title", "text", "from": [figure ids it drew on]} or None.
-        `plan` (the "plan" a previous weave returned) offers exactly those figures."""
-        report = {"woven": None, "figures": 0, "plan": []}
-        with self._lock():
-            idx = self._load()
-            ms = idx["m"]
-            if plan is not None:
-                ids = [k for k in plan if k in ms]
-            else:
-                ids = [k for k, m in ms.items() if m.get("src") == "poem" and "woven" not in m]
-                ids = sorted(ids, key=lambda k: ms[k]["born"])[-max_figures:]
-            report["plan"] = ids
-            if len(ids) < min_figures:
-                return dict(report, report=f"nothing to weave: {len(ids)} unwoven figures (need {min_figures})")
-            figures = [{"id": k, "text": self.read(k),
-                        "from": [self.read(p) for p in ms[k].get("parents", []) if p in ms]} for k in ids]
-            verses = [p["verse"] for p in idx.get("poems", [])[-6:]]
-        report["figures"] = len(figures)
-        w = weaver(figures, verses)
-        text = (w or {}).get("text") or ""
-        used = [k for k in (w or {}).get("from") or [] if k in ids]
-        if len(text.strip().splitlines()) < 4 or len(used) < 2:
-            return dict(report, report="the weave was too short (under 4 lines) or drew on under 2 figures: not kept")
-        with self._txn() as idx:
-            now = idx["beat"]
-            for k in used:
-                if k in idx["m"]:
-                    idx["m"][k]["woven"] = now
-            entry = {"beat": now, "title": (w.get("title") or "untitled").strip(), "text": text.strip(), "from": used}
-            idx.setdefault("composed", []).append(entry)
-            idx["composed"] = idx["composed"][-WOVEN_KEEP:]
-            poems, composed = idx.get("poems", []), idx["composed"]
-        self._write_poems(poems, composed)
-        report["woven"] = entry
-        report["report"] = (f"wove {len(used)} of {len(figures)} figures into \"{entry['title']}\" "
-                            f"({len(entry['text'].splitlines())} lines)")
-        return report
-
-    def composed(self):
-        """Composed (woven) poems, oldest first."""
-        return self._load().get("composed", [])
-
-    def _write_poems(self, poems, composed=None):
-        out = "# Poems\n\n"
-        if composed:
-            out += "## Woven\n\n" + "\n".join(f"### {c['title']} (beat {c['beat']})\n\n{c['text']}\n" for c in composed)
-            out += "\n## Verses\n\n"
-        out += "\n".join(f"*beat {p['beat']}, from \"{p['from'][0]}\" and \"{p['from'][1]}\"*\n\n{p['verse']}\n"
-                         for p in poems)
-        self._atomic(os.path.join(self.root, "poems.md"), out)
-
-    # ============================================================== excursions
-    #
-    # Curiosity that acts. A seed (an unexplored poem figure, probe, dream link, or two
-    # memories with nothing in common) is handed to an explorer that carries it out anyway:
-    # a build-out, an experiment, a thought exercise or a hypothesis. Silly, trivial and
-    # nonsensical results are kept too: the field note is the point. Everything is marked
-    # imagined and can never settle a fact. A hypothesis carries a prediction; if a later
-    # waking memory matches it, the hypothesis is confirmed and can grow into a lesson.
-    # Experiments only execute code through a runner you supply (your own sandbox).
-    def wander(self, explorer, n=1, rng=None, runner=None, max_spawn=2, plan=None):
-        """Excursions. `plan` (the "plan" a previous wander returned) explores exactly those seeds."""
-        rng = rng or random.Random()
-        report = {"excursions": [], "spawned": [], "predictions": [], "verdicts": {}, "plan": []}
-        # 1. choose seeds (under the lock)
-        with self._lock():
-            idx = self._load()
-            ms = idx["m"]
-            explored = set(idx.get("explored", []))
-            seeds = [k for k, m in ms.items() if m.get("src") in ("poem", "probe", "dream") and k not in explored]
-            rng.shuffle(seeds)
-            plain = [k for k, m in ms.items() if m.get("src") not in IMAGINED]
-            picks = []
-            for _ in range(n):
-                if seeds and rng.random() < 0.75:
-                    k = seeds.pop()
-                    picks.append({"seed": self.read(k), "from": [k]})
-                elif len(plain) >= 2:                          # two unrelated things: what if?
-                    a, b = rng.sample(plain, 2)
-                    picks.append({"seed": f"What if \"{self.read(a)}\" met \"{self.read(b)}\"?", "from": [a, b]})
-            if plan is not None:
-                picks = [{"seed": p["seed"], "from": list(p["from"])} for p in plan
-                         if all(k in ms for k in p["from"])]
-            for p in picks:
-                p["context"] = [self.read(k) for k in p["from"]]
-            report["plan"] = [{"seed": p["seed"], "from": p["from"]} for p in picks]
-        # 2. explore (no lock: the explorer may be an LLM; the runner may take a while)
-        notes = []
-        for p in picks:
-            r = explorer(p["seed"], p["context"])
-            if not r:
+    # ---------------------------------------------------------- poems
+    def make_poems(self, poet, focus="", n=1, samples=6):
+        """Generate n poems (or one chain of poem variants), keeping only the surviving lines as
+        low-strength poem memories. Verse is marked imagined and never counts as a referent."""
+        made = []
+        for i in range(n):
+            p = poet.make(focus, samples=samples, variant=i if n > 1 else None)
+            if not p:
                 continue
-            if r.get("form") == "experiment" and r.get("code") and runner is not None:
-                try:
-                    r["ran"] = str(runner(r["code"]))[:500]
-                except Exception as err:                       # a failed experiment is still a result
-                    r["ran"] = f"error: {err}"[:500]
-            texts = [self._field_note(r)] + [s for s in (r.get("spawn") or [])[:max_spawn]] + \
-                    ([r["prediction"]] if r.get("prediction") else [])
-            vecs = self.emb.encode(texts, "memory") if self.emb else [None] * len(texts)
-            notes.append((p, r, dict(zip(texts, vecs))))
-        # 3. keep everything (under the lock)
+            mid = self.remember(p["text"], 0.25, source="poem")
+            made.append(mid)
+            if p.get("lines"):
+                with self._txn() as idx:
+                    idx["m"][mid]["poem_lines"] = p["lines"]
+        return made
+
+    def weave_poem(self, poet, focus="", samples=6):
+        """A woven poem: existing poem fragments selected off-mode, composed into a new poem."""
+        idx = self._load()
+        poems = [(k, m) for k, m in idx["m"].items() if m.get("src") == "poem"]
+        if len(poems) < 2:
+            return None
+        chosen = poet.weave([{"id": k, "text": self.read(k), "lines": m.get("poem_lines", [])}
+                             for k, m in poems], focus, samples=samples)
+        if not chosen:
+            return None
+        mid = self.remember(chosen["text"], 0.3, source="poem", parents=chosen.get("parents", []))
         with self._txn() as idx:
-            for p, r, vec in notes:
-                parents = [k for k in p["from"] if k in idx["m"]]
-                note = self._field_note(r)
-                mid = self._add(idx, note, 0.35, "excursion", parents, vec[note])
-                idx["m"][mid]["verdict"] = r.get("verdict", "unknown")
-                report["excursions"].append(mid)
-                idx["excursions_total"] = idx.get("excursions_total", 0) + 1
-                v = r.get("verdict", "unknown")
-                report["verdicts"][v] = report["verdicts"].get(v, 0) + 1
-                for s in (r.get("spawn") or [])[:max_spawn]:
-                    report["spawned"].append(self._add(idx, s, 0.3, "dream", [mid], vec[s]))
-                if r.get("prediction"):
-                    pid = self._add(idx, r["prediction"], 0.4, "prediction", [mid], vec[r["prediction"]])
-                    report["predictions"].append(pid)
-                idx.setdefault("explored", []).extend(p["from"])
-                idx.setdefault("journal", []).append({"beat": idx["beat"], "note": note})
-                idx["journal"] = idx["journal"][-20:]
-                for k in parents:
-                    self._dream_buff(idx["m"][k], idx["beat"], 0.4)
-            journal = idx.get("journal", [])
-        self._atomic(os.path.join(self.root, "excursions.md"), "# Excursions\n\n" + "\n".join(
-            f"- beat {j['beat']}: {j['note']}" for j in journal) + "\n")
-        verdicts = ", ".join(f"{c} {v}" for v, c in report["verdicts"].items()) or "none"
-        report["report"] = (f"wandered: {len(report['excursions'])} excursions ({verdicts}), "
-                            f"{len(report['spawned'])} new ideas, {len(report['predictions'])} predictions")
-        return report
+            idx["m"][mid]["woven"] = True
+        return mid
 
-    @staticmethod
-    def _field_note(r):
-        note = f"[imagined {r.get('form', 'excursion')}] {r.get('title', '')}: {r.get('outcome', '')}"
-        if r.get("ran"):
-            note += f" (ran it: {r['ran'][:120]})"
-        if r.get("surprise"):
-            note += f" Surprise: {r['surprise']}"
-        return note + f" Verdict: {r.get('verdict', 'unknown')}."
+    # ---------------------------------------------------------- excursions
+    def excursion(self, explorer, focus, steps=3):
+        """A bounded imagined excursion. Its text is quarantined as imagined until waking use."""
+        result = explorer.explore(focus, steps=steps)
+        if not result:
+            return None
+        return self.remember(result["text"], 0.35, source="excursion", parents=result.get("parents", []))
 
-    def _check_predictions(self, idx, new_id, vec):
-        """A waking memory that matches an open prediction makes the imagined hypothesis real."""
-        hits = []
-        new = idx["m"][new_id]
-        V = self._vectors().astype(np.float32) if (self.emb and vec is not None) else None
-        for pid, m in idx["m"].items():
-            if m.get("src") != "prediction" or m.get("came_true"):
+    def predict(self, text, parents=()):
+        """A testable prediction: imagined until a later waking memory confirms it."""
+        return self.remember(text, 0.4, source="prediction", parents=parents)
+
+    def _check_predictions(self, idx, mid, vec):
+        """A waking memory can confirm a prediction when it matches strongly enough."""
+        m = idx["m"][mid]
+        for pid, p in idx["m"].items():
+            if p.get("src") != "prediction" or p.get("status") == "confirmed":
                 continue
-            s = float(V[m["vi"]] @ vec) if V is not None else overlap(new["kw"], m["kw"])
-            if s >= min(0.95, self.recall_min + 0.15):
-                m["came_true"] = new_id
-                for k in [pid] + m.get("parents", []):
-                    if k in idx["m"]:
-                        h = idx["m"][k]
-                        h["origin"], h["confirmed_by"] = "confirmed", new_id
-                        self._invoke(h, idx["beat"], 0.3)
-                hits.append(pid)
-        if hits:
-            idx.setdefault("came_true", []).extend(hits)
-        return hits
+            sim = (float(self._vectors()[p["vi"]].astype(np.float32) @ vec)
+                   if self.emb and vec is not None and "vi" in p else overlap(set(p["kw"]), set(m["kw"])))
+            if sim >= max(self.recall_min, 0.45):
+                p["status"], p["origin"] = "confirmed", "confirmed"
+                p["confirmed_by"], p["confirmed_at"] = mid, idx["beat"]
+                m.setdefault("confirms", []).append(pid)
 
-    def journal(self):
-        return self._load().get("journal", [])
+    # ---------------------------------------------------------- aliases
+    def alias(self, mid, alias, gloss="", verdict=""):
+        """A stable alternative name/cue for a memory, with its own embedding row."""
+        avec = self.emb.encode([alias], "cue")[0] if self.emb else None
+        with self._txn() as idx:
+            if mid not in idx["m"]:
+                raise KeyError(f"no memory {mid}")
+            m = idx["m"][mid]
+            a = {"text": alias, "gloss": gloss, "verdict": verdict, "kw": sorted(keywords(alias))}
+            if avec is not None:
+                if "vi" not in m:
+                    raise ValueError(f"memory {mid} has no vector row")
+                V = self._vectors()
+                avi = len(V)
+                with open(self._vec_path() + ".tmp", "wb") as f:
+                    np.save(f, np.vstack([V, avec.astype(np.float16)]))
+                os.replace(self._vec_path() + ".tmp", self._vec_path())
+                m.setdefault("avi", []).append(avi)
+                a["vi"] = avi
+            m.setdefault("aliases", []).append(a)
+            return a
 
-    # ------------------------------------------------------------ agent tools
-    def tools(self):
-        """Functions an LLM agent can call (ADK-compatible: type hints + docstrings)."""
-        store = self
+    def aliases(self, mid):
+        idx = self._load()
+        if mid not in idx["m"]:
+            raise KeyError(f"no memory {mid}")
+        return idx["m"][mid].get("aliases", [])
 
-        def memory_summary() -> str:
-            """Read your strongest active memories. Call at the start of each turn."""
-            return store.summary()
+    def resolve_alias(self, text):
+        """Resolve an exact or uniquely closest alias; returns (mid, alias) or (None, None)."""
+        idx = self._load()
+        exact = []
+        scored = []
+        q = self.emb.encode([text], "cue")[0] if self.emb else None
+        V = self._vectors().astype(np.float32) if q is not None else None
+        for mid, m in idx["m"].items():
+            for a in m.get("aliases", []):
+                if a["text"].strip().lower() == text.strip().lower():
+                    exact.append((mid, a))
+                if q is not None and "vi" in a:
+                    sim = float(V[a["vi"]] @ q)
+                else:
+                    sim = overlap(keywords(text), set(a["kw"]))
+                scored.append((sim, mid, a))
+        if exact:
+            return exact[0]
+        scored.sort(key=lambda x: x[0], reverse=True)
+        if not scored or scored[0][0] < self.recall_min:
+            return None, None
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < PRECISION_MARGIN:
+            return None, None
+        return scored[0][1], scored[0][2]
 
-        def remember(text: str, importance: float) -> str:
-            """Store something worth remembering. importance is 0 to 1."""
-            return f"stored {store.remember(text, importance)}"
+    # ---------------------------------------------------------- inheritance
+    def inherit(self, parent_root, agent):
+        """Copy selected long-term memories and lessons from a parent store as inherited context."""
+        other = MemoryStore(parent_root, self.emb)
+        count = 0
+        for m in other.rows():
+            if m["tier"] not in ("long", "lesson") or m.get("superseded_by"):
+                continue
+            text = other.read(m["id"])
+            new = self.remember(text, max(0.5, m["strength"]), source=f"family:{agent}", parents=[m["id"]])
+            with self._txn() as idx:
+                idx["m"][new]["inherited_from"] = m["id"]
+            count += 1
+        return count
 
-        def recall(cue: str, strength: float) -> str:
-            """Search memory. strength 0 to 1 is how strongly the situation calls for it;
-            only a strong, closely matching cue wakes dormant memories."""
-            hits = store.recall(cue, strength)
-            if not hits:
-                return "nothing matched"
-            return "\n".join(f"{h['id']} [{h['how']}, {h['tier']}] {store.read(h['id'])}" for h in hits)
+    def sensitive(self, text, weight=0.5):
+        """Mark a theme as sensitive: matching future memories start with more importance."""
+        vec = self.emb.encode([text], "memory")[0] if self.emb else None
+        self.sensitivities.append((keywords(text), vec, weight))
 
-        def use_memory(memory_id: str) -> str:
-            """Mark that you relied on a memory. Strengthens it permanently."""
-            r = store.use(memory_id)
-            return f"{r['id']} now {r['tier']} {r['strength']:.2f}"
+    # ---------------------------------------------------------- reports
+    def tensions_report(self):
+        return self.open_tensions()
 
-        return [memory_summary, remember, recall, use_memory]
+    def archive_report(self):
+        return self.search_archive()
+
+    def __len__(self):
+        return len(self._load()["m"])
+
+    def __repr__(self):
+        return f"MemoryStore({self.root!r}, {len(self)} memories)"
