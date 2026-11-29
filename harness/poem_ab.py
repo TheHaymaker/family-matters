@@ -272,6 +272,9 @@ def render(i, item):
 
 
 def cmd_judge(a):
+    if a.fake:
+        lab.say("judge: skipped with --fake (it would be a real, paid Claude session)")
+        return
     od = out_dir(a)
     rng = random.Random(a.seed)
     for p in a.projects:
@@ -379,7 +382,7 @@ def cmd_report(a):
             sel = [r for r in rows if r["arm"] == arm and (kind == "all" or r["kind"] == kind)]
             summary[f"{kind}/{arm}"] = agg(sel)
     tests = {}
-    for kind in ("probe", "dream", "excursion", "all"):
+    for kind in ("probe", "dream", "excursion", "all") if {"control", "poems"} <= set(ARMS) else ():
         c, t = summary[f"{kind}/control"], summary[f"{kind}/poems"]
         for metric in ("grounded", "valuable"):
             tests[f"{kind}/{metric}"] = round(fisher_two_sided(t[metric], t["graded"] - t[metric],
@@ -441,7 +444,11 @@ def main(argv=None):
     ap.add_argument("--tag", default="", help="suffix for a second pair of arms from the same base, e.g. 2")
     ap.add_argument("--night-seed", type=int, help="FAM_NIGHT_SEED for both arms: identical pairs and seeds")
     ap.add_argument("--fake", action="store_true", help="offline stand-in for the sessions and nights (tests the plumbing)")
+    ap.add_argument("--arms", help="only these arms, e.g. control (a regression check of today's default night)")
     a = ap.parse_args(argv)
+    if a.arms:
+        for arm in [k for k in ARMS if k not in a.arms.split(",")]:
+            del ARMS[arm]
     a.projects = a.projects.split(",")
     for step in (["base", "arms", "judge", "report"] if a.cmd == "all" else [a.cmd]):
         globals()[f"cmd_{step}"](a)

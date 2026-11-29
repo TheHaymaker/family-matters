@@ -291,6 +291,16 @@ def ens_calls(transcript_path):
     return calls
 
 
+def usage_of(result):
+    """Model and token use from a stream-json result event: what the run was really on, and where its
+    tokens went (cache reads are cheap and depend on what ran just before, so cost alone misleads)."""
+    u = result.get("usage") or {}
+    return {"models": sorted((result.get("modelUsage") or {}).keys()),
+            "tokens": {"input": u.get("input_tokens"), "cache_write": u.get("cache_creation_input_tokens"),
+                       "cache_read": u.get("cache_read_input_tokens"), "output": u.get("output_tokens"),
+                       "thinking": (u.get("output_tokens_details") or {}).get("thinking_tokens")}}
+
+
 def run_claude(r, project, prompt, label, a, nudge=True):
     path = os.path.join(r.dir, "transcripts", f"{r.seq():03d}-{label}.jsonl")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -317,7 +327,7 @@ def run_claude(r, project, prompt, label, a, nudge=True):
     return {"transcript": os.path.relpath(path, r.dir), "exit": p.returncode,
             "cost_usd": result.get("total_cost_usd"), "turns": result.get("num_turns"),
             "error": result.get("is_error"), "result": (result.get("result") or "")[:2000],
-            "ens_calls": ens_calls(path)}
+            "ens_calls": ens_calls(path), **usage_of(result)}
 
 
 def commit_work(r, project, msg):
@@ -586,7 +596,10 @@ def write_report(r):
     sessions = [e for e in log if e["step"] in ("session", "night")]
     if sessions:
         cost = sum(e.get("cost_usd") or 0 for e in sessions)
-        L += ["## Sessions", "", f"{len(sessions)} sessions, ${cost:.2f} total.", "",
+        models = sorted({m for e in sessions for m in e.get("models") or []}) or ["not recorded"]
+        out_tok = sum((e.get("tokens") or {}).get("output") or 0 for e in sessions)
+        L += ["## Sessions", "", f"{len(sessions)} sessions, ${cost:.2f} total, {out_tok:,} output tokens; "
+              f"model {', '.join(models)}.", "",
               "| # | step | project | task | fam calls | turns | cost | notes |", "|---|---|---|---|---|---|---|---|"]
         for i, e in enumerate(sessions, 1):
             calls = e.get("ens_calls") or []
