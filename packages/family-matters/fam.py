@@ -607,8 +607,8 @@ USAGE = """fam: Family Matters, this project's long-lived memory (and its unreso
   fam tree   fam thanksgiving   fam identity-crisis
   fam move-out | fam stay-home   fam midlife-crisis "v2 rewrite"   fam adopt other-project
   fam mcp                                  run as an MCP server instead
-Agent-level commands take --agent NAME (default conductor); every command takes --help. JSON for
-*-apply: --file PATH (a file named .fam-* is deleted once applied), stdin, or one argument.
+Every command takes --agent NAME (default conductor; ignored where it does not apply) and --help.
+JSON for *-apply: --file PATH (a file named .fam-* is deleted once applied), stdin, or one argument.
 Old `ens` names (listen, remember, recall, use-memory, lessons, ...) still work.
 Exit status: 0 success, 1 command failed, 2 bad usage. Use -- before text that begins with --."""
 
@@ -646,7 +646,8 @@ def cli(argv):
         print(f"unknown command {argv[0]}\n\n{USAGE}"); return 2
     params = inspect.signature(fn).parameters
     json_param = next((p for p in ("verdicts", "poems", "notes", "woven") if p in params), None)
-    if any(a in ("-h", "--help") for a in argv[1:]):
+    before_dashes = argv[1:argv.index("--")] if "--" in argv[1:] else argv[1:]
+    if any(a in ("-h", "--help") for a in before_dashes):
         print(command_help(argv[0], fn, json_param)); return 0
 
     def usage_error(message):
@@ -669,6 +670,10 @@ def cli(argv):
             answer_file = argv[i + 1]; i += 2
         elif not options_done and a.startswith("--"):
             key = a[2:].replace("-", "_")
+            if key == "agent" and key not in params:         # the skills pass --agent everywhere
+                if i + 1 >= len(argv):
+                    return usage_error(f"{a} needs a value")
+                i += 2; continue
             if key not in params:
                 return usage_error(f"unknown option {a}")
             if i + 1 >= len(argv):
@@ -683,6 +688,7 @@ def cli(argv):
     if len(pos) > len(free):
         return usage_error("unexpected argument" + ("s" if len(pos) - len(free) > 1 else "")
                            + ": " + " ".join(pos[len(free):]))
+    given_as_option = set(kwargs)
     for p, v in zip(free, pos):
         kwargs[p] = v
     if answer_file:
@@ -712,7 +718,8 @@ def cli(argv):
             elif "list" in str(ann) and isinstance(v, str):
                 kwargs[p] = [x.strip() for x in v.split(",") if x.strip()]
         except ValueError:
-            return usage_error(f"invalid value for --{p.replace('_', '-')}: {v!r}")
+            label = f"--{p.replace('_', '-')}" if p in given_as_option else p.replace("_", " ")
+            return usage_error(f"invalid value for {label}: {v!r}")
 
     out = fn(**kwargs)
     print(out)

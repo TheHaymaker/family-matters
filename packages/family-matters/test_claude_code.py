@@ -264,8 +264,17 @@ def test_cli_errors_are_clean_and_scriptable():
         assert r.returncode == 2 and r.stdout.startswith("error:") and message in r.stdout, (args, r)
         assert not r.stderr, (args, r.stderr)
 
+    positional = call(["take-sides", "q", "yes", "abc"])
+    assert positional.returncode == 2 and "invalid value for confidence" in positional.stdout, positional
+    assert call(["tree", "--agent"]).returncode == 2                   # --agent still needs a value
+    for args in (["tree", "--agent", "reviewer"], ["time-heals", "--agent", "reviewer"]):
+        r = call(args)                                                  # the skills pass --agent everywhere
+        assert r.returncode == 0 and not r.stdout.startswith("error:"), (args, r)
+    dashed = call(["never-forget", "--", "--help"])
+    assert dashed.returncode == 0 and dashed.stdout.startswith("stored "), dashed
+
     literal = call(["never-forget", "--", "--literal-memory"])
-    assert literal.returncode == 0 and literal.stdout.strip() == "stored m00001", literal
+    assert literal.returncode == 0 and literal.stdout.strip() == "stored m00002", literal
     assert call(["start-argument", "ship"]).returncode == 0
     failed = call(["start-argument", "ship"])
     assert failed.returncode == 1 and "already open" in failed.stdout and not failed.stderr, failed

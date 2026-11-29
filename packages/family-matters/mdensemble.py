@@ -247,8 +247,9 @@ class MdEnsemble:
 
         beat, score = self._tally()
         flags = []
-        if difference(beat, stored_beat) > tol:
-            flags.append({"question": "(beat)", "off_by": difference(beat, stored_beat)})
+        beat_off = difference(beat, stored_beat)
+        if not math.isfinite(beat_off) or beat_off > tol:
+            flags.append({"question": "(beat)", "off_by": round(beat_off, 3)})
         for qid in sorted(set(score) | set(stored_score)):
             off = difference(score.get(qid), stored_score.get(qid))
             if not math.isfinite(off) or off > tol:
