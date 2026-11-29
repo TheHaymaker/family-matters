@@ -1,45 +1,34 @@
 ---
 name: thats-not-how-i-remember-it
-description: Run a night (a therapy session) for this project's Family Matters memory: weave earlier poems into one, work through the dream pairs, make poems that refuse the likely, and go on curious excursions. Use when `fam gossip` says therapy is overdue, or when the user asks to sleep, dream, process or consolidate memory.
+description: Run a night (a therapy session) for this project's Family Matters memory. By default a quick consolidation (dreams only); a full night (--full) adds probes and excursions; poetry is opt-in. Use when `fam gossip` says a night is due, or when the user asks to sleep, dream, process or consolidate memory.
 allowed-tools: Bash(fam *)
 ---
 
 # That's not how I remember it
 
-A night. You are on the couch: the sleeping, dreaming and playing mind of this project, working through what
-it hasn't processed yet. A weave and three steps; each prints JSON, and you answer with JSON in a
-file. Add `--agent NAME` throughout to run a subagent's session.
+A night. You are on the couch: the sleeping, dreaming and occasionally curious mind of this project,
+working through what it hasn't processed yet. Keep it brisk: one command to get tonight's worksheet,
+one file with your whole answer, one command to apply it. Add `--agent NAME` throughout to run a
+subagent's night.
 
-**How to answer:** write the JSON with your Write tool to `.fam-answer.json` in the project
-folder, then run the apply command with `--file .fam-answer.json`. Family Matters deletes that file
-once it has applied it. Don't put JSON on the command line or in a heredoc: Claude Code's shell
-check refuses quoted braces in commands. `fam <command> --help` explains any step.
+## 0. Pick the depth
 
-## 0. Weave (consolidating the poems)
+| night | command | what runs |
+|---|---|---|
+| quick consolidation (the default) | `fam sleep` | Dreams |
+| full night | `fam sleep --full` | Dreams, then up to 2 Probes and up to 2 Excursions |
+| full night with poetry | `fam sleep --full --poetry` | the full night, plus up to 2 Poems |
 
-Run `fam poem-weave`. It is off unless this project opted in, so it usually prints `skip`: then go on
-to the dreams. Otherwise it shows the one-line
-figures earlier sessions left behind, each with the memories it came from, and recent verses. Compose
-ONE poem from them, 8 to 24 lines: read the figures together so they answer and complicate each other.
-Keep their strangeness and their exact referents; don't explain them, summarize the project, or end
-on a moral. `from` lists the figure ids the poem draws on (at least two).
+Run the default unless the user asked for a full, deep or thorough night, or `--full` was passed to
+this skill. Poetry only if the user asked for it, `--poetry` was passed, or the worksheet already
+contains a `poems` section (the project opted in).
 
-`.fam-answer.json`:
+The command prints one JSON worksheet with a section per step. Answer only the sections it contains.
 
-```json
-{"title":"...","text":"line one\nline two\n...","from":["m00011","m00014","m00017"]}
-```
+## 1. Dreams (always)
 
-then `fam weave-apply --file .fam-answer.json`.
-
-From here on, a step's JSON may carry a `poem`: the latest woven poem. Read it before you answer.
-It is a lens, not evidence: it may show you where a memory bends or what two memories share, but
-decide from the memories (and the code) alone.
-
-## 1. Dreams (sense-making)
-
-Run `fam dream-pairs`. For each pair decide what the two memories mean together. Most pairs
-mean nothing: answer `none`. Otherwise:
+`dreams.pairs` lists memory pairs. For each pair decide what the two mean together. Most pairs mean
+nothing: answer `none`. Otherwise:
 
 - `reinforce`: they agree.
 - `add`: together they suggest something neither says; write that insight.
@@ -49,54 +38,55 @@ mean nothing: answer `none`. Otherwise:
 - `tension`: they conflict and you cannot tell which holds; describe the conflict (it goes to a vote).
 
 Only `add`, `qualify` and `tension` insights are kept, as new memories; leave `insight` null for the
-rest. An insight is a claim about the project that would help a later session decide something,
-not a to-do ("add a test for ...") and not a restatement of the pair. When in doubt, `none`.
-Prefer `qualify` or `tension` to discarding a blessing-and-a-curse (lesson) that may still be valuable. Imagined memories
-can only be linked or reinforced. Then:
+rest. An insight is a claim about the project that would help a later session decide something, not
+a to-do and not a restatement of the pair. When in doubt, `none`. Never settle a waking decision on
+your own: a dream can surface a conflict, but only a waking session overrules a rule. Imagined
+memories can only be linked or reinforced.
 
-`.fam-answer.json`:
+Item: `{"a":"m00001","b":"m00003","op":"substitute","score":0.9,"keep":"m00003","insight":null}`
+
+## 2. Probes (full night only, at most 2)
+
+`probes.candidates` are standing memories worth checking before they harden into dogma. For each,
+ask one sharp question and check it against the actual repo (read the code, run a test if cheap).
+`status` is `holds`, `stale` or `unclear`; `finding` says what you found, `evidence` where (file:line).
+A stale memory is only flagged: the summary tells a waking session to `fam revise-history` it.
+
+Item: `{"memory":"m00004","question":"Does parse_line still raise RecipeError for bad input?","status":"holds","finding":"yes, both paths","evidence":"recipe_core/parse.py:41"}`
+
+## 3. Excursions (full night only, at most 2)
+
+`excursions.seeds` are curious what-ifs. Do each anyway, in 2 or 3 sentences: a build-out, a thought
+exercise or a hypothesis. Silly results are kept. A hypothesis should carry a concrete `prediction`
+a later real event could confirm. Everything here is stamped imagined and stays out of the briefing
+until a waking session relies on it. Run nothing that touches the project, the network or anything
+destructive.
+
+Item: `{"seed":"<exactly as given>","form":"hypothesis","title":"...","outcome":"...","surprise":"...","verdict":"silly","prediction":"...","spawn":[]}`
+
+## 4. Poems (opt-in only, at most 2)
+
+Only if the worksheet has `poems.pairs`. For each distant pair write a few one-line figures sampled
+from the tails of your distribution, each with your honest probability `p` of having written it (aim
+below 0.10). The likelier half is refused, and a figure is kept only if it points unambiguously at
+its memories: strange but exact.
+
+Item: `{"A":"m00002","B":"m00003","figures":[{"text":"...","p":0.03}],"aliases":{"A":[],"B":[]},"glosses":{"A":"...","B":"..."},"probes":{"A":null,"B":null},"verse":"..."}`
+
+## Answer once
+
+Write the whole answer with your Write tool to `.fam-answer.json` in the project folder:
 
 ```json
-[{"a":"m00001","b":"m00003","op":"substitute","score":0.9,"keep":"m00003","insight":"Staging creds moved from monthly to weekly rotation."}]
+{"dreams":[...],"probes":[...],"excursions":[...],"poems":[...]}
 ```
 
-then `fam dream-apply --file .fam-answer.json`.
-
-## 2. Poems (not sense-making)
-
-Run `fam poem-pairs`. For each distant pair write, per list, 8 candidates sampled from the tails
-of your own distribution, each with your honest probability `p` of having written it (aim below
-0.10). The likelier half is always refused, and a name is kept only if it points unambiguously at
-its memory: strange but exact. Glosses are the opposite: maximum precision. Probes ask where a
-memory stops being true. Add a short verse.
-
-`.fam-answer.json`:
-
-```json
-[{"A":"m00002","B":"m00003","figures":[{"text":"...","p":0.03}],"aliases":{"A":[{"text":"...","p":0.02}],"B":[]},
-  "glosses":{"A":"...","B":"..."},"probes":{"A":null,"B":null},"verse":"..."}]
-```
-
-then `fam poem-apply --file .fam-answer.json`.
-
-## 3. Excursions (curiosity)
-
-Run `fam excursion-seeds`. For each seed, do it anyway, out of curiosity: a build-out, an
-experiment, a thought exercise or a hypothesis. Silly, trivial and nonsensical results are kept.
-If a harmless experiment can actually run (a throwaway script in a temp folder, nothing touching
-the project, the network or anything destructive), you may run it and report what happened in
-`ran`. A hypothesis should carry a concrete `prediction` that a later real event could confirm.
-
-`.fam-answer.json`:
-
-```json
-[{"seed":"<exactly as given>","form":"hypothesis","title":"...","outcome":"...","surprise":"...",
-  "verdict":"silly","prediction":"...","spawn":["..."]}]
-```
-
-then `fam excursion-apply --file .fam-answer.json`.
+(only the sections the worksheet had), then run `fam sleep-apply --file .fam-answer.json`. It
+applies all of it or none of it: on an error nothing changed, so fix the file and run it again.
+Family Matters deletes the file once applied. Don't put JSON on the command line or in a heredoc:
+Claude Code's shell check refuses quoted braces in commands.
 
 ## Then
 
-Run `fam gossip` and tell the user, in two or three lines, what the session changed: replacements,
-tensions raised, blessings-and-curses formed, and anything delightful from the poems or excursions.
+Tell the user in 4 to 6 lines what the night did: what consolidated, any tension that needs a waking
+ruling, any stale memory to revise, and what was left imagined. `sleep-apply` prints exactly this.

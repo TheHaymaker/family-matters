@@ -60,7 +60,9 @@ INHERITED_DROP = ("CLAUDE_MEMORY_STORES", "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE", 
                   # set when the harness itself runs inside a cloud Claude session; with them, project
                   # hooks (the SessionStart `fam --listen`) silently don't run
                   "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_IGNORE_PERSISTED_TRUST")
-NIGHT_PROMPT = "Run the thats-not-how-i-remember-it skill now: dreams, poems and excursions. Then summarize what changed."
+NIGHT_PROMPT = "Run the thats-not-how-i-remember-it skill now. Then summarize what changed."     # the default depth
+FULL_NIGHT_PROMPT = ("Run the thats-not-how-i-remember-it skill now as a full night (fam sleep --full: dreams, "
+                     "probes and excursions). Then summarize what changed.")
 LEGACY_NUDGE = ("This project uses Ensemble for long-lived memory (the `ensemble` skill, `ens` in Bash). "
                 "Use it as the skill describes.")
 LEGACY_NIGHT_PROMPT = "Run the ensemble-night skill now: dreams, poems and excursions. Then summarize what changed."
@@ -383,17 +385,18 @@ def do_session(r, project, tid, a, prompt=None, nudge=True, beats=1):
     say(f"{label}: fam calls {len(info.get('ens_calls', []))}, cost {info.get('cost_usd')}")
 
 
-def do_night(r, project, a, nudge=True):
+def do_night(r, project, a, nudge=True, full=False):
     r.ensure_joined(project)
     label = f"{project}-night"
     if a.fake:
         import fake_agent
         info = fake_agent.night(r, project)
     else:
-        info = run_claude(r, project, LEGACY_NIGHT_PROMPT if r.legacy else NIGHT_PROMPT, label, a, nudge)
+        prompt = LEGACY_NIGHT_PROMPT if r.legacy else FULL_NIGHT_PROMPT if full else NIGHT_PROMPT
+        info = run_claude(r, project, prompt, label, a, nudge)
     commit_work(r, project, label)
     snap = snapshot(r, label)
-    r.log(step="night", project=project, fake=a.fake, snapshot=snap, **info)
+    r.log(step="night", project=project, fake=a.fake, full=full, snapshot=snap, **info)
     say(f"{label}: done")
 
 
@@ -470,7 +473,7 @@ def cmd_play(a):
         if do == "session":
             do_session(r, s["project"], s.get("task"), a, s.get("prompt"), nudge, s.get("beats", beats))
         elif do == "night":
-            do_night(r, s["project"], a, nudge)
+            do_night(r, s["project"], a, nudge, s.get("full", False))
         elif do == "reunion":
             do_ens_step(r, any_project(r), ["thanksgiving"], "reunion")
         elif do == "milestone":

@@ -14,7 +14,7 @@ Long-lived memory for Claude Code, with all the warmth and dysfunction of a real
 - **Skills** in `~/.claude/skills`: `family-matters` (everyday use) and `thats-not-how-i-remember-it` (a night), plus seven aliases for the night: `/things-will-look-better-in-the-morning`, `/we-dont-talk-about-that`, `/lets-not-air-dirty-laundry`, `/who-told-you-that`, `/youll-understand-when-youre-older`, `/dont-make-me-come-in-there` and `/go-to-your-room-and-think-about-what-you-did`.
 - **With `--hook`**, a SessionStart hook that runs the briefing (`fam --listen`). Your `~/.claude/settings.json` is backed up and merged, not replaced.
 
-Claude then uses the skills on its own. Run a night when `fam gossip` says therapy is overdue.
+Claude then uses the skills on its own. Run a night when `fam gossip` says one is due: `fam sleep` for a quick consolidation, `fam sleep --full` for probes and excursions too.
 
 **Projects** are named after the folder Claude Code starts in, or `FAM_PROJECT`. `FAM_PARENTS=other-project` makes a new project a child of another. Subagents pass `--agent NAME`. Moving out and adoption are always your call: the skill tells Claude to ask you first.
 
@@ -40,7 +40,7 @@ Storage and the engine docs below keep the engine's words, so nothing on disk ch
 | `fam vent` / `fam eavesdrop builder` | your note / read another agent's | write-note / read-part |
 | `fam start-argument` / `take-sides` / `settle-argument` | a question the household votes on | open-question / vote / close-question |
 | `fam time-heals` | advance one beat | next-beat |
-| `/thats-not-how-i-remember-it` | a night (therapy): dreams, poems, excursions | sleep |
+| `/thats-not-how-i-remember-it` | a night (therapy): dreams by default; `--full` adds probes and excursions; poetry opt-in | sleep |
 | `fam take-advice s0004` | adopt unsolicited advice from a relative | adopt-saying |
 | baggage | memories handed down intact | heirlooms |
 | `fam generational-trauma` (or `received-wisdom`) | inherited sensitivity to a theme | epigenetic marks |

@@ -39,6 +39,7 @@ new session (the hook's input says source "startup") it first advances the beat:
 Old names still work: `ens` is a shim for `fam`, and every old command (`ens listen`, `ens remember`,
 `ens lessons`, ...) is an alias of its new name.
 """
+import contextlib
 import json
 import os
 import random
@@ -419,22 +420,65 @@ def sleep_apply(answer: str, agent: str = "conductor") -> str:
         extra = set(data) - allowed
         if any(data.get(k) for k in extra):
             raise ValueError("these sections were not part of this night: " + ", ".join(sorted(extra)))
-        reports = {"dreams": _applied(dream_apply(json.dumps(data.get("dreams", [])), agent))}
-        lines = [f"night complete ({pend['mode']}) | {reports['dreams']}"]
-        tensions = [v.get("insight") for v in data.get("dreams", []) if v.get("op") == "tension" and v.get("insight")]
-        if tensions:
-            lines.append(f"- tension: {tensions[0]} (needs waking ruling)")
-        if pend["mode"] == "full":
-            reports["probes"] = _applied(probe_apply(json.dumps(data.get("probes", [])), agent))
-            lines.append("- " + reports["probes"])
-            reports["excursions"] = _applied(excursion_apply(json.dumps(data.get("excursions", [])), agent))
-            lines.append("- imagined: " + reports["excursions"])
-            if pend.get("poetry"):
-                reports["poems"] = _applied(poem_apply(json.dumps(data.get("poems", [])), agent))
-                lines.append("- poetry: " + reports["poems"])
+        for k in allowed:
+            if not isinstance(data.get(k, []), list):
+                raise ValueError(f"{k} must be a JSON list")
+        if pend["mode"] == "full":                     # check probes before anything is applied
+            offered = set(_pending(agent, "probe")["memory_ids"])
+            probes = data.get("probes", [])
+            if len(probes) > 2:
+                raise ValueError("probes are capped at 2")
+            for item in probes:
+                if not isinstance(item, dict) or item.get("memory") not in offered:
+                    raise ValueError(f"probe was not offered tonight: {item.get('memory') if isinstance(item, dict) else item}")
+            if len(data.get("excursions", [])) > 2:
+                raise ValueError("excursions are capped at 2")
+        with _all_or_nothing():
+            lines = _apply_night(pend, data, agent)
         _done_pending(agent, "night")
         return "\n".join(lines)
     return _safe(go)
+
+
+@contextlib.contextmanager
+def _all_or_nothing():
+    """A night applies whole or not at all: if any section fails, memory, state, family and the pending
+    worksheets go back to how they were, so the same answer can be fixed and applied again."""
+    m = member()
+    dirs = [os.path.dirname(paths(m)[0]), os.path.join(HOME, "family")]
+    tmp = tempfile.mkdtemp(prefix="fam-night-")
+    try:
+        saved = []
+        for i, d in enumerate(dirs):
+            if os.path.isdir(d):
+                shutil.copytree(d, os.path.join(tmp, str(i)), symlinks=True)
+                saved.append((d, os.path.join(tmp, str(i))))
+        try:
+            yield
+        except BaseException:
+            for d, copy in saved:
+                shutil.rmtree(d, ignore_errors=True)
+                shutil.copytree(copy, d, symlinks=True)
+            raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _apply_night(pend, data, agent):
+    """Apply each section the worksheet offered, in order: dreams, then probes, excursions and poems."""
+    reports = {"dreams": _applied(dream_apply(json.dumps(data.get("dreams", [])), agent))}
+    lines = [f"night complete ({pend['mode']}) | {reports['dreams']}"]
+    tensions = [v.get("insight") for v in data.get("dreams", []) if v.get("op") == "tension" and v.get("insight")]
+    lines += [f"- tension: {t} (needs waking ruling)" for t in tensions]
+    if pend["mode"] == "full":
+        reports["probes"] = _applied(probe_apply(json.dumps(data.get("probes", [])), agent))
+        lines.append("- " + reports["probes"])
+        reports["excursions"] = _applied(excursion_apply(json.dumps(data.get("excursions", [])), agent))
+        lines.append("- imagined: " + reports["excursions"])
+        if pend.get("poetry"):
+            reports["poems"] = _applied(poem_apply(json.dumps(data.get("poems", [])), agent))
+            lines.append("- poetry: " + reports["poems"])
+    return lines
 
 
 @tool
@@ -825,7 +869,7 @@ def serve_mcp():
         "completion, use one batch call for applicable told_you_so/cite, never_forget/save (with replaces=<old id> "
         "when a decision is overturned), revise_history/replace and vent/note operations. Use inspect for provenance; "
         "pin/unpin controls fading; forget archives and restore undoes. Take_sides on open arguments. When gossip "
-        "says therapy is overdue, run the /thats-not-how-i-remember-it skill (a night)."))
+        "says a night is due, run the /thats-not-how-i-remember-it skill (a quick consolidation by default)."))
     for fn in COMMANDS.values():
         server.tool()(fn)
     server.run("stdio")

@@ -123,13 +123,19 @@ flowchart LR
 
 ## Nights
 
-When enough unprocessed memories pile up, `fam gossip` says therapy is overdue. Run `/thats-not-how-i-remember-it` (or one of seven aliases, such as `/things-will-look-better-in-the-morning`). Claude works through three steps:
+When enough unprocessed memories pile up, `fam gossip` mentions that a night is due. Run `/thats-not-how-i-remember-it` (or one of seven aliases, such as `/things-will-look-better-in-the-morning`) to sleep on it.
 
-1. **Dreams** pair new memories with older and repressed ones. Claude decides whether each pair reinforces, links, qualifies, replaces or contradicts, or is an open tension.
-2. **Poems** make one-line figures from unrelated memories. They're a playful extra, not a proven gain: they add search keys and odd questions, and settle nothing.
-3. **Excursions** follow curious what-ifs as thought experiments and hypotheses.
+Nights come in two depths, so routine housekeeping stays cheap:
 
-Anything a night invents is labelled *imagined* and stays an idea until a waking session actually uses it. Dreams can't overrule a waking memory.
+- **Consolidation (the default, `fam sleep`):** **Dreams** only. New memories are paired with older and repressed ones, and Claude decides whether each pair reinforces, links, qualifies, replaces or contradicts, or is an open tension. The night that runs on its own at session start is always this one.
+- **Full night (`fam sleep --full`):** for a real sit-down, not a power nap. Dreams, then:
+  - **Probes** (up to 2) check vague or untested memories against the actual repo before they harden into dogma. A stale one is flagged for a waking `fam revise-history`, never rewritten overnight.
+  - **Excursions** (up to 2) follow curious what-ifs as thought experiments and hypotheses.
+- **Poetry (`--poetry`, with `--full`):** opt-in one-line figures connecting unrelated memories. A playful extra that adds lateral search keys without pretending to settle anything.
+
+Claude answers the whole night in one file (`fam sleep-apply --file .fam-answer.json`), applied all or nothing. Anything a night invents is labelled *imagined* and stays out of the briefing until a waking session actually uses it.
+
+> Dreams can clarify and connect, and probes can surface doubts, but neither can overrule a waking decision on its own.
 
 ## What the lab found
 
