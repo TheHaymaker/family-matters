@@ -241,6 +241,37 @@ def test_lessons_and_generational_trauma_answer_to_several_names():
     assert {run([n], h) for n in names} == {"generational trauma: credential leak 1.00 (lived)"}
     return "4 names for lessons, 2 for generational trauma, which lists lived and inherited marks"
 
+
+def test_cli_errors_are_clean_and_scriptable():
+    """Bad usage is a concise status-2 error, not a traceback; a command that runs but fails
+    returns status 1 so shell scripts and hooks can tell that nothing was applied."""
+    h = tempfile.mkdtemp()
+
+    def call(args):
+        return subprocess.run(ENS + args, input="", capture_output=True, text=True, timeout=120,
+                              env=dict(os.environ, FAM_HOME=h, FAM_PROJECT="cli-errors", PYTHONWARNINGS="ignore"))
+
+    bad_usage = [
+        (["never-forget"], "missing required argument: text"),
+        (["gossip", "conductor", "extra"], "unexpected argument: extra"),
+        (["gossip", "--bogus", "x"], "unknown option --bogus"),
+        (["never-forget", "one", "--importance"], "--importance needs a value"),
+        (["never-forget", "one", "--importance", "high"], "invalid value for --importance"),
+        (["dream-apply", "--file", "missing.json"], "cannot read missing.json"),
+    ]
+    for args, message in bad_usage:
+        r = call(args)
+        assert r.returncode == 2 and r.stdout.startswith("error:") and message in r.stdout, (args, r)
+        assert not r.stderr, (args, r.stderr)
+
+    literal = call(["never-forget", "--", "--literal-memory"])
+    assert literal.returncode == 0 and literal.stdout.strip() == "stored m00001", literal
+    assert call(["start-argument", "ship"]).returncode == 0
+    failed = call(["start-argument", "ship"])
+    assert failed.returncode == 1 and "already open" in failed.stdout and not failed.stderr, failed
+    return "missing/extra arguments, bad options and values, unreadable files: clean status 2; command failure: status 1"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     failed = 0

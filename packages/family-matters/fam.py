@@ -607,9 +607,10 @@ USAGE = """fam: Family Matters, this project's long-lived memory (and its unreso
   fam tree   fam thanksgiving   fam identity-crisis
   fam move-out | fam stay-home   fam midlife-crisis "v2 rewrite"   fam adopt other-project
   fam mcp                                  run as an MCP server instead
-Every command takes --agent NAME (default conductor) and --help. JSON for *-apply: --file PATH (a file
-named .fam-* is deleted once applied), stdin, or one argument.
-Old `ens` names (listen, remember, recall, use-memory, lessons, ...) still work."""
+Agent-level commands take --agent NAME (default conductor); every command takes --help. JSON for
+*-apply: --file PATH (a file named .fam-* is deleted once applied), stdin, or one argument.
+Old `ens` names (listen, remember, recall, use-memory, lessons, ...) still work.
+Exit status: 0 success, 1 command failed, 2 bad usage. Use -- before text that begins with --."""
 
 
 def session_started():
@@ -647,38 +648,81 @@ def cli(argv):
     json_param = next((p for p in ("verdicts", "poems", "notes", "woven") if p in params), None)
     if any(a in ("-h", "--help") for a in argv[1:]):
         print(command_help(argv[0], fn, json_param)); return 0
+
+    def usage_error(message):
+        print(f"error: {message}. Try `fam {argv[0]} --help`.")
+        return 2
+
     kwargs, pos, i, answer_file = {}, [], 1, None
+    options_done = False
     while i < len(argv):
         a = argv[i]
-        if a == "--file" and json_param and i + 1 < len(argv):
+        if not options_done and a == "--":
+            options_done = True; i += 1                      # allow positional text beginning with --
+        elif not options_done and a == "--file":
+            if not json_param:
+                return usage_error("unknown option --file")
+            if i + 1 >= len(argv):
+                return usage_error("--file needs a path")
+            if answer_file is not None:
+                return usage_error("--file given more than once")
             answer_file = argv[i + 1]; i += 2
-        elif a.startswith("--") and a[2:].replace("-", "_") in params and i + 1 < len(argv):
-            kwargs[a[2:].replace("-", "_")] = argv[i + 1]; i += 2
+        elif not options_done and a.startswith("--"):
+            key = a[2:].replace("-", "_")
+            if key not in params:
+                return usage_error(f"unknown option {a}")
+            if i + 1 >= len(argv):
+                return usage_error(f"{a} needs a value")
+            if key in kwargs:
+                return usage_error(f"{a} given more than once")
+            kwargs[key] = argv[i + 1]; i += 2
         else:
             pos.append(a); i += 1
+
     free = [p for p in params if p not in kwargs]
+    if len(pos) > len(free):
+        return usage_error("unexpected argument" + ("s" if len(pos) - len(free) > 1 else "")
+                           + ": " + " ".join(pos[len(free):]))
     for p, v in zip(free, pos):
         kwargs[p] = v
-    if json_param and json_param not in kwargs:
-        if answer_file:
+    if answer_file:
+        if json_param in kwargs:
+            return usage_error("give the JSON answer either as an argument or with --file, not both")
+        try:
             with open(answer_file) as f:
                 kwargs[json_param] = f.read()
-        elif not sys.stdin.isatty():
-            kwargs[json_param] = sys.stdin.read()
-        if not (kwargs.get(json_param) or "").strip():
-            print(f"error: no answer given. Write the JSON to a file and run: fam {argv[0]} --file {ANSWER_FILE}")
-            return 2
+        except OSError as err:
+            return usage_error(f"cannot read {answer_file}: {err.strerror or err}")
+    elif json_param and json_param not in kwargs and not sys.stdin.isatty():
+        kwargs[json_param] = sys.stdin.read()
+    if json_param and not (kwargs.get(json_param) or "").strip():
+        print(f"error: no answer given. Write the JSON to a file and run: fam {argv[0]} --file {ANSWER_FILE}")
+        return 2
+
+    missing = [p for p, v in params.items()
+               if p not in kwargs and v.default is inspect.Parameter.empty]
+    if missing:
+        return usage_error("missing required argument" + ("s" if len(missing) > 1 else "")
+                           + ": " + ", ".join(missing))
     for p, v in list(kwargs.items()):                          # cast to the annotated type
         ann = params[p].annotation
-        if ann in (int, float):
-            kwargs[p] = ann(v)
-        elif "list" in str(ann) and isinstance(v, str):
-            kwargs[p] = [x.strip() for x in v.split(",") if x.strip()]
+        try:
+            if ann in (int, float):
+                kwargs[p] = ann(v)
+            elif "list" in str(ann) and isinstance(v, str):
+                kwargs[p] = [x.strip() for x in v.split(",") if x.strip()]
+        except ValueError:
+            return usage_error(f"invalid value for --{p.replace('_', '-')}: {v!r}")
+
     out = fn(**kwargs)
     print(out)
-    if answer_file and not out.startswith("error:") and os.path.basename(answer_file).startswith((".fam-", ".ensemble-")):
-        os.remove(answer_file)                                 # a scratch answer, applied: tidy it away
-    return 0
+    failed = out.startswith("error:")
+    if answer_file and not failed and os.path.basename(answer_file).startswith((".fam-", ".ensemble-")):
+        try:
+            os.remove(answer_file)                             # a scratch answer, applied: tidy it away
+        except OSError as err:
+            print(f"warning: answer applied, but {answer_file} could not be removed: {err}")
+    return 1 if failed else 0
 
 
 ANSWER_FILE = ".fam-answer.json"
