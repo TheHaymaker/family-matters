@@ -16,7 +16,7 @@
 - **Why:** a fresh session only knows what's in the repo. Things that were only ever *said* ("whole grams only, please") get lost. Family Matters keeps them.
 - **Does it work?** In an A/B on real Claude sessions it raised consistency with earlier decisions from **30/48 to 39/48**, and honored a conversation-only preference **3/3 vs 0/3**. It doesn't help where the code already shows the answer. ([details](#what-the-lab-found))
 - **Cost:** about a third more turns per session, about 6% more spend.
-- **Different because** memories [fade unless used](#decay-forgetting-on-purpose), related projects [inherit from each other](#generations-and-generational-trauma), and [nights](#nights) revisit what was learned.
+- **Different because** memories [fade unless used](#decay-forgetting-on-purpose), related projects [inherit from each other](#generations-and-generational-trauma), and [nights](#nights) revisit what was learned. See [how it compares](#how-it-compares) with Claude Code's own memory, Copilot, Mem0 and others.
 - **Install:** `cd packages/family-matters && ./install.sh --hook`. No API keys, no server, plain files in `~/.family-matters`.
 
 ```console
@@ -153,6 +153,34 @@ The recall A/B ([PR #9](https://github.com/TheHaymaker/family-matters/pull/9)) b
 | turns / cost per session | 11.4 / $0.26 | 8.5 / $0.24 |
 
 Memory doesn't make Claude better at the work. It carries what the repo doesn't hold, almost entirely through the session-start briefing. Dreams and poems played no visible part. Samples are small, so only large effects show. The one failure it found, a child inheriting a decision its parent had overturned, is now fixed (`fam revise-history`).
+
+## How it compares
+
+Family Matters sits on top of Claude Code's own memory rather than replacing it: `CLAUDE.md` is still the right home for rules everyone should follow. Here is how it lines up against Claude Code's built-in memory and five well-known memory systems. Details come from each project's own docs as of November 2026. Numbers in the last row are each project's own claims, measured on different tests, so they can't be compared with each other.
+
+| | **Family Matters** | **Claude Code** (CLAUDE.md + auto memory) | **GitHub Copilot Memory** | **claude-mem** | **Mem0** | **Letta** (sleep-time agents) | **Zep / Graphiti** |
+|---|---|---|---|---|---|---|---|
+| **What it is** | CLI, skills and hooks for Claude Code | built into Claude Code | built into Copilot agents | Claude Code plugin | memory library, server or cloud | agent framework and server | temporal knowledge graph library, Zep cloud |
+| **Who writes memories** | Claude, by command, when it decides or learns something | you write CLAUDE.md; Claude writes auto memory when it judges something worth keeping | the agent, with a tool call | automatic: every tool call is captured and compressed by a background model | automatic: an LLM extracts facts from each conversation | a background agent edits memory blocks every few turns | automatic: an LLM extracts entities and facts from each episode |
+| **What a session sees at start** | a briefing of the ~12 strongest memories, about 200 tokens | all CLAUDE.md files, plus the first 200 lines of `MEMORY.md` | the most recent memories for the repo | an index of recent observations, about 800 tokens | whatever the app retrieves | memory blocks always in context | whatever the app retrieves |
+| **Finding older memories** | `fam bring-up`: keyword plus local embedding search | Claude opens topic files from the index | not yet (search is planned) | search, then timeline, then full detail on demand | vector + BM25 + entity matching | conversation and archival search tools | vector + keyword + graph traversal |
+| **Overturned or stale facts** | marked replaced, never briefed or inherited again; probes check memories against the repo | edited by hand or by Claude | each memory cites code, checked before use and corrected if wrong | not handled | accumulates (current algorithm is add-only) | the background agent rewrites blocks | old facts invalidated with time windows, kept as history |
+| **Forgetting** | decay by tier; unused memories repressed, then archived | none; the index is capped at 200 lines | deleted after 28 days unused | none | none | none (blocks have size limits) | none |
+| **Offline processing** | nights: dreams pair new and old memories; full nights add probes and excursions | none documented (an "auto dream" has been reported in testing) | none (rejected as too costly at scale) | session summary at the Stop hook | none | the sleep-time agent | graph building at ingest |
+| **Across projects** | families: advice, baggage, traits and generational trauma pass to related projects | user-level CLAUDE.md applies everywhere | user preferences across repos | per project | scoped by user, agent or session | blocks can be shared between agents | shared graphs by group |
+| **Infrastructure** | plain files, no API key | none | GitHub | local worker, SQLite, model calls | LLM and embedding API, vector store | server with a database, LLM API | Neo4j or similar, LLM API |
+| **Measured effect** | consistency with earlier decisions 30/48 → 39/48 in our A/B | not published for auto memory | PR merge rate 83% → 90% | not published | LoCoMo 92.5, LongMemEval 94.4 (hosted platform) | about 5x less test-time compute at equal accuracy (sleep-time compute paper) | DMR 94.8%; LongMemEval accuracy up to +18.5% (Zep paper) |
+
+**What Family Matters does that the others don't:** memories fade unless they're used, so the briefing stays small however much is stored; overturned decisions are tracked and kept out of later sessions and child projects; and related projects inherit from each other.
+
+**What others do that Family Matters doesn't, yet:**
+
+- **Automatic capture.** claude-mem, Mem0 and Zep write memories from what actually happened. Family Matters only keeps what Claude chooses to save, so a preference said once in chat can slip by.
+- **Citations.** Copilot ties each memory to the code that supports it and checks it before use. Family Matters' probes do this for a few memories per full night, not every time a memory is used.
+- **A timeline of changes.** Zep keeps when each fact became true and stopped being true. Family Matters knows what replaced what, but not when.
+- **Task-aware context.** Most systems retrieve for the current request. Family Matters' briefing is the same for every task until Claude runs `fam bring-up`.
+
+Sources: [Claude Code memory](https://code.claude.com/docs/en/memory), [Copilot memory blog](https://github.blog/ai-and-ml/github-copilot/building-an-agentic-memory-system-for-github-copilot/) and [docs](https://docs.github.com/en/copilot/concepts/agents/copilot-memory), [claude-mem](https://www.mintlify.com/thedotmack/claude-mem/hooks-architecture), [Mem0](https://github.com/mem0ai/mem0), [Letta sleep-time agents](https://docs.letta.com/guides/agents/architectures/sleeptime/index.md), [Graphiti](https://github.com/getzep/graphiti) and the [Zep paper](https://arxiv.org/abs/2501.13956).
 
 ## This repo
 
