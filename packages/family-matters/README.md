@@ -18,6 +18,8 @@ Claude then uses the skills on its own. Run a night when `fam gossip` says thera
 
 **Projects** are named after the folder Claude Code starts in, or `FAM_PROJECT`. `FAM_PARENTS=other-project` makes a new project a child of another. Subagents pass `--agent NAME`. Moving out and adoption are always your call: the skill tells Claude to ask you first.
 
+**For scripts:** `fam` exits 0 on success, 1 when a command is rejected or fails, and 2 for bad usage. Usage errors are concise rather than tracebacks. Use `--` before positional text that begins with `--`.
+
 **Embeddings:** keyword matching by default, no setup. For meaning-based recall, set `FAM_EMBEDDER=hybrid` (keywords first, then a local model2vec model, about 30 MB), `model2vec` or `gemini` before a project's first use, and install that package into `~/.family-matters/venv`. On 15 labelled cues from real sessions, `hybrid` found 14, keywords 12 and model2vec alone 8.
 
 **Upgrading an old `ens` install:** re-run `./install.sh` with the same flags. It moves `~/.ensemble` to `~/.family-matters` (leaving a symlink), makes `ens` a shim for `fam`, swaps in the new skills and hook, and with `--mcp` re-registers the server as `family-matters`. Old command names and `ENSEMBLE_*` variables still work.
@@ -84,7 +86,7 @@ bins 80-457   PARTS   one OFDM band per agent (QPSK, zlib, CRC32), 953 compresse
 | `test_ensemble.py` | 9 robustness tests |
 | `simulate.py` | 60-beat benchmark against a message thread and markdown files (`python3 simulate.py out md` for the markdown backend) |
 | `mdensemble.py` | the same protocol on plain markdown files, with fade computed at read time, and `export_wav()` to render the state as a WAV |
-| `test_md.py` | the same 9 tests on the markdown backend, plus export through MP3 |
+| `test_md.py` | 10 tests on the markdown backend, including structural score audits and export through MP3 |
 | `memory.py`, `test_memory.py` | tiered memory store with dormancy, revival and buffs |
 | `embeddings.py`, `calibrate.py`, `test_integration.py` | embedder adapters, threshold calibration, end-to-end tests |
 | `dreams.py`, `poets.py`, `explorers.py`, `test_sleep.py`, `test_lessons.py`, `test_poems.py`, `test_excursions.py` | dream judges, poets, explorers and their tests |
