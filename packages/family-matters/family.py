@@ -31,7 +31,8 @@ from memory import IMAGINED, MemoryStore, keywords, overlap
 TRAITS = ("curiosity", "skepticism", "steadiness", "expressiveness")
 NEUTRAL = {t: 0.5 for t in TRAITS}
 CAP_SAYINGS, CAP_HEIRLOOMS, CAP_WISDOM, CAP_MARKS = 60, 12, 20, 10
-BIRTH_SAYINGS = 3               # a parent's most relied-on memories, told to a newborn child as sayings
+BIRTH_SAYINGS = 6               # a parent's most relied-on memories, told to a newborn child as sayings
+                                # (3 left out a parent's firm but never-used preference: bench2, whole grams)
 DRIFT, DRIFT_MIN = 0.15, 3      # share of waking knowledge overturned (and at least this many) = drift
 AGE_NIGHTS = 60                  # nights in one generation before age alone suggests coming of age
 SNOOZE = 14                      # nights a declined suggestion stays quiet
@@ -311,7 +312,7 @@ class Family:
         found.sort(key=lambda x: -x[0])
         return [{"kind": kind, "id": i, "item": it} for _, kind, i, it in found[:k]]
 
-    def inheritance(self, name, k=3):
+    def inheritance(self, name, k=BIRTH_SAYINGS):
         """What this member was handed, for when nothing is open to match advice against: heirlooms
         from its own predecessor first, then sayings from its ancestors, closest and weightiest first."""
         fam = self._load()

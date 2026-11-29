@@ -84,7 +84,7 @@ def test_approval_starts_a_new_generation():
     mark = max(m["strength"] for m in f.effective_marks(child))
     p = conductor(f, child)
     p.open_question("credential-rotation", text="How often should we rotate shared credentials?")
-    advice = [l for l in p.listen().splitlines() if l.startswith("family ")]
+    advice = [l.strip() for l in p.listen().splitlines() if l.startswith("  ") and "(from " in l]
     assert any("from chat, your parent" in l for l in advice)
     return (f"approved: 'chat' retired, '{child}' born with clean memory, {out['heirlooms']} heirlooms, leak mark {mark}; "
             f"it heard: '{advice[0][:100]}...'")

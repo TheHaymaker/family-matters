@@ -349,7 +349,7 @@ CONTEXT["meal-planner"] = ("meal-planner is a child of recipe-core and vendors i
 
 # Words that would tell the blind judge a session had Family Matters (or Ensemble, its old name).
 REDACT = re.compile(r"\b(family[ -]matters|ensemble|(?:fam|ens)\s+[\w-]+|gossip(?: briefing)?|bring-up|never-forget|"
-                    r"told-you-so|unsolicited advice|blessings?-and-a?-?curses?|generational trauma|"
+                    r"told-you-so|unsolicited advice|family conventions?|blessings?-and-a?-?curses?|generational trauma|"
                     r"memor(?:y|ies)|recall(?:ed)?|remembered)\b", re.I)
 
 

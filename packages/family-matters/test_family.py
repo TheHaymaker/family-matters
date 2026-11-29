@@ -108,9 +108,10 @@ def test_sayings_are_advice_until_confirmed():
     p = Player(ens, "birch", F.store("birch"), family=F)
     p.open_question("credential-rotation", text="How often should we rotate shared credentials?")
     heard = p.listen()
-    line = next(l for l in heard.splitlines() if l.startswith("family advice"))
-    sid = line.split()[2]
-    assert "advice only" in line and "from atlas, your parent" in line
+    assert "family conventions (unsolicited, but they apply here" in heard
+    line = next(l for l in heard.splitlines() if l.strip().startswith("advice s"))
+    sid = line.split()[1]
+    assert "from atlas, your parent" in line
     mid = p.family.adopt("birch", sid)
     m = p.memory._load()["m"][mid]
     assert m["origin"] == "inherited"

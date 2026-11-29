@@ -134,6 +134,22 @@ def test_pin_forget_and_restore():
     return "pin shows in inspect; forget archives (off the briefing); restore brings it back as a new memory"
 
 
+def test_probes_pick_what_is_least_likely_to_hold():
+    """bench2: 4 of 6 probes restated memories that held. Probes now prefer memories that name code a
+    probe can check and were never relied on, and skip memories a night already probed."""
+    h = tempfile.mkdtemp()
+    run(["never-forget", "we like tidy output"], h)                                   # m00001: nothing to check
+    run(["never-forget", "parse_line() raises RecipeError for a quantity with no name"], h)   # m00002
+    run(["never-forget", "units.py keeps the cup at 240 ml"], h)                     # m00003
+    run(["told-you-so", "m00003"], h)
+    first = [c["memory"] for c in json.loads(run(["probe-candidates"], h)[1])["candidates"]]
+    assert first[0] == "m00002" and "m00001" not in first, first
+    run(["probe-apply", json.dumps([{"memory": "m00002", "question": "q", "status": "holds", "finding": "still raised"}])], h)
+    again = [c["memory"] for c in json.loads(run(["probe-candidates"], h)[1])["candidates"]]
+    assert "m00002" not in again and again[0] == "m00003", again
+    return f"checkable and never-relied-on first ({first}); once probed, a memory waits ({again})"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -1,6 +1,6 @@
 ---
 name: family-matters
-description: This project's long-lived memory (Family Matters, `fam`). Use at the start of work in a project to see what is known and decided, to remember decisions and gotchas, to bring up past context before re-deciding something, and to settle open questions with other agents.
+description: This project's long-lived memory (Family Matters, `fam`). The briefing at session start shows what is known and decided; use `fam` to bring up past context before re-deciding something the repo doesn't settle, to save decisions and gotchas at the end, and to settle open questions with other agents.
 allowed-tools: Bash(fam *)
 ---
 
@@ -13,25 +13,36 @@ the conductor (the default). The old `ens` names (`listen`, `remember`, `recall`
 
 ## Every task
 
-1. `fam gossip` first: the briefing. It shows open arguments and where everyone stands, your
-   strongest memories, any blessing-and-a-curse (hardened lessons) or family advice relevant to an open argument,
-   and suggestions.
-2. Before deciding something that might have been decided before: `fam bring-up "the question in plain words"`.
-   Use `--strength 0.9` only when it really matters: strong, close cues recover repressed memories.
-   It also shows family advice: what a parent or earlier generation of this project knew.
-3. When a memory, blessing-and-a-curse or piece of advice shaped what you did, say so: `fam told-you-so m00012` (for
-   family advice or baggage, `fam take-advice s0004` (or h0005) first, then told-you-so the memory it
-   gives you). This is the only thing that makes knowledge last, confirms ideas from therapy and the
-   family, and turns memories into blessings-and-curses. Before you finish a task, told-you-so each memory you
-   relied on, including ones `fam gossip` showed you.
-4. When you learn or decide something worth keeping: `fam never-forget "one plain sentence" --importance 0.7`.
-   Remember decisions, constraints, gotchas and why. Not chatter, not things git already records.
-   **When it overturns something already remembered** (the user changed a rule, a decision was
-   reversed, a fact went stale), say which memory it replaces: `fam never-forget "..." --replaces m00003`.
-   Check `fam gossip` and `fam bring-up` for the old one's id first. If `never-forget` answers "Close to:
-   m00003 ..." and the new memory does overturn it, run `fam revise-history m00003 m00009`. A revised
-   memory stops being shown, brought up or handed down to child projects, so a stale rule can't come back.
-5. Keep your note current: `fam vent "what I am doing, what I need"` (overwrites; not a diary).
+1. **The briefing is already in your context**: the SessionStart hook ran `fam gossip` for you
+   ("Family Matters (family gossip briefing ..."). Read it; run `fam gossip` yourself only if it isn't
+   there. It shows open arguments, your strongest memories, blessings-and-curses (hardened lessons)
+   and your family's conventions.
+2. **Family conventions apply here.** A parent's or earlier generation's rule about the same thing
+   (how quantities display, what a cup is, which error to raise) is this project's rule too, even when
+   it names the relative's files. Follow it unless this project's own memory or the user says
+   otherwise, and say in your summary that you did.
+3. **Only look things up when the task touches them.** If the task is about something the briefing
+   and the repo already settle, or nothing remembered bears on it, make no further `fam` calls until
+   the end. Before re-deciding something that may have been decided before and isn't in the repo:
+   `fam bring-up "the question in plain words"` (`--strength 0.9` only when it really matters).
+4. **At the end, one call.** Write a `fam batch` file with what applies, then run
+   `fam batch --file .fam-answer.json`:
+
+   ```json
+   [{"op":"cite","memory_id":"m00012"},
+    {"op":"save","text":"one plain sentence: a decision, constraint or gotcha, and why","importance":0.7},
+    {"op":"save","text":"...","importance":0.7,"replaces":"m00003"}]
+   ```
+
+   - `cite` (told-you-so) each memory you relied on, including ones the briefing showed you. This is
+     the only thing that makes knowledge last. For family advice, `fam take-advice s0004` first, then
+     cite the memory it gives you.
+   - `save` (never-forget) what is worth keeping: decisions, constraints, gotchas and why. Not chatter,
+     not what git already records. **When it overturns an earlier memory**, give `"replaces"`, so the
+     stale rule stops being shown, brought up or handed down to child projects.
+     If a save answers "Close to: m00003 ..." and the new memory does overturn it, run
+     `fam revise-history m00003 m00009`.
+   - Nothing to cite or save: skip the call.
 
 ## Arguments with other agents
 
@@ -45,8 +56,8 @@ the conductor (the default). The old `ens` names (`listen`, `remember`, `recall`
 - "OUTDATED: see m00007" means a newer memory replaced it: use the newer one. "current answer,
   replaces m00003" in bring-up means the cue matched an overturned memory and this is what replaced it.
 - "repressed" memories faded out of the briefing; a "blessing-and-a-curse" never fades. Both are real memories.
-- "family advice/baggage ... unsolicited, advice only" is what a relative project or earlier generation
-  knew. Take it (`fam take-advice s0004`) only if it fits, then told-you-so to confirm it.
+- "family conventions": what a relative project or earlier generation decided. It applies to the same
+  thing here (step 2). Take it into this project's memory with `fam take-advice s0004`, then cite it.
 
 ## When gossip says
 

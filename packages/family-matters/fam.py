@@ -43,6 +43,7 @@ import contextlib
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -481,6 +482,9 @@ def _apply_night(pend, data, agent):
     return lines
 
 
+CODE_REF = re.compile(r"\b[\w/]+\.(?:py|js|ts|json|md)\b|\b\w+\(\)|\b[A-Z]\w*(?:Error|Exception)\b|`[^`]+`")
+
+
 @tool
 def probe_candidates(agent: str = "conductor", n: int = 2) -> str:
     """Full-night probes: up to 2 standing memories worth checking against the repo or recent history.
@@ -489,18 +493,28 @@ def probe_candidates(agent: str = "conductor", n: int = 2) -> str:
         k = max(0, min(2, n))
         store = player(agent).memory
         idx = store._load()
+        now = idx["beat"]
+        probed = {p for m in idx["m"].values() if m.get("src") == "probe" for p in m.get("parents", [])}
         eligible = [(mid, m) for mid, m in idx["m"].items()
                     if m.get("origin", "waking") in ("waking", "confirmed") and m.get("src") not in ("poem", "probe", "excursion", "prediction")
-                    and not m.get("superseded_by") and not m.get("merged_into")]
-        eligible.sort(key=lambda item: (item[1]["uses"] == 0, store.strength(item[1], idx["beat"]),
-                                        -item[1]["uses"], item[0]), reverse=True)
+                    and not m.get("superseded_by") and not m.get("merged_into") and mid not in probed]
+
+        def fragility(item):
+            """Least likely to still hold first (bench2: 4 of 6 probes restated memories that held):
+            names something in the code a probe can check, never relied on since, longest untouched."""
+            mid, m = item
+            checkable = bool(CODE_REF.search(store.read(mid)))
+            idle = now - max(m.get("touch", 0), m.get("t", 0), m.get("born", 0))
+            return (checkable, m["uses"] == 0 and m.get("origin") != "confirmed", idle,
+                    -store.strength(m, now), mid)
+        eligible.sort(key=fragility, reverse=True)
         chosen = []
         for mid, m in eligible[:k]:
             chosen.append({"memory": mid, "text": store.read(mid), "tier": store.tier(m),
                            "uses": m["uses"], "origin": m.get("origin", "waking")})
         _pending(agent, "probe", {"memory_ids": [p["memory"] for p in chosen], "plan": []})
-        return json.dumps({"candidates": chosen, "answer_with": "for each candidate, verify a sharp question against "
-                           "current repo facts or recent decisions; answer {memory,question,status: holds|stale|unclear,"
+        return json.dumps({"candidates": chosen, "answer_with": "for each candidate, ask what would make it false today "
+                           "(a changed file, a new caller, an edge case) and check that against the repo; answer {memory,question,status: holds|stale|unclear,"
                            "finding,evidence}. Findings become quarantined probe notes; stale memories are only flagged."},
                           separators=(",", ":"))
     return _safe(go)

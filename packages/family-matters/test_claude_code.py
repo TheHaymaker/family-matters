@@ -165,9 +165,9 @@ def test_projects_follow_the_working_folder_and_join_the_family():
     heard = run(["gossip"], h, project=None, cwd=b)
     own = [l for l in heard.splitlines() if l.startswith("  m0")]
     assert not any("alpha thing" in l for l in own), heard           # not in beta's own memory...
-    assert any(l.startswith("family advice") and "alpha thing" in l and "your parent" in l
+    assert any(l.strip().startswith("advice s") and "alpha thing" in l and "your parent" in l
                for l in heard.splitlines()), heard                     # ...but told to it at birth, as advice
-    assert "family advice" in run(["bring-up", "alpha thing"], h, project=None, cwd=b)
+    assert "advice s0001" in run(["bring-up", "alpha thing"], h, project=None, cwd=b)
     return ("each folder is its own project with its own memory; FAM_PARENTS made beta a child of alpha, "
             "and alpha's knowledge reaches beta as advice")
 
