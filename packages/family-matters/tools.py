@@ -48,8 +48,10 @@ class Player:
             from dreams import HeuristicJudge
             judge = HeuristicJudge(low=memory.recall_min)
         self.judge = judge
-        self.poet, self.poem_pairs, self.domain = poet, poem_pairs, domain   # compose after each sleep
-        self.explorer, self.excursions, self.runner = explorer, excursions, runner   # then wander
+        # Automatic nights are Dreams-only. Full nights explicitly add probes/excursions through fam sleep --full;
+        # poet/explorer remain available to engine callers running those stages deliberately.
+        self.poet, self.poem_pairs, self.domain = poet, poem_pairs, domain
+        self.explorer, self.excursions, self.runner = explorer, excursions, runner
         self.min_score, self.family = 0.5, None
         self.member = family_member or name        # who this player is in the family (usually the project)
         if family is not None and memory is not None:
@@ -78,12 +80,10 @@ class Player:
         if self.memory is not None:
             self.memory.advance_to(st["beat"])
             if self.sleep_at and self.memory.sleep_due(self.sleep_at):
+                # Routine therapy is a cheap consolidation pass. Poetry and excursions require an
+                # explicit full night, never an automatic startup briefing with surprise side quests.
                 lines.append(self.memory.sleep(self.judge, self.cycles, self.pairs_per_cycle,
                                                min_score=self.min_score)["report"])
-                if self.poet is not None:
-                    lines.append(self.memory.compose(self.poet, self.poem_pairs, domain=self.domain)["report"])
-                if self.explorer is not None:
-                    lines.append(self.memory.wander(self.explorer, self.excursions, runner=self.runner)["report"])
             if self.name == self.e.conductor:
                 for t in self.memory.open_tensions():
                     if not t["raised"] and t["a_text"] and t["b_text"]:
