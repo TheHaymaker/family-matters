@@ -30,7 +30,8 @@ Environment (each FAM_* also reads its old ENSEMBLE_* name, so installs from bef
                    an experiment that showed no measurable benefit; poems stay a playful one-liner feature)
     FAM_POEM_LENS  1: dreams, poems and excursions see the latest woven poem as a lens (default 0:
                    in two blind A/Bs it made no measurable difference; see harness/README.md)
-    FAM_EXCURSIONS excursion seeds per therapy session (default 1)
+    FAM_EXCURSIONS excursion seeds per full night (default 1, capped at 2 by fam sleep)
+    FAM_POETRY     1: allow poems on full nights (default 0; consolidation nights never make poems)
     FAM_NIGHT_SEED fixes which pairs and seeds a session picks (experiments: two arms see the same ones)
 
 `fam --listen` prints the family gossip briefing, never failing: use it as a SessionStart hook. On a
@@ -38,6 +39,7 @@ new session (the hook's input says source "startup") it first advances the beat:
 Old names still work: `ens` is a shim for `fam`, and every old command (`ens listen`, `ens remember`,
 `ens lessons`, ...) is an alias of its new name.
 """
+import contextlib
 import json
 import os
 import random
@@ -159,7 +161,8 @@ def listen_text(agent="conductor"):
     out = p.listen()
     pressure = p.memory.sleep_pressure()
     if pressure >= SLEEP_AT:
-        out += f"\ntherapy is overdue ({pressure} unprocessed memories): run {THERAPY}"
+        out += (f"\nnight: {pressure} unprocessed memories (run {THERAPY} for a quick consolidation, "
+                "or fam sleep --full when you have a minute)")
     return out
 
 
@@ -169,7 +172,7 @@ def _pending(agent, kind, data=None):
     p = os.path.join(paths(member())[1], agent, f"pending_{kind}.json")
     if data is None:
         step1 = {"dream": "dream-pairs", "poem": "poem-pairs", "excursion": "excursion-seeds",
-                 "weave": "poem-weave"}[kind]
+                 "probe": "probe-candidates", "night": "sleep", "weave": "poem-weave"}[kind]
         if not os.path.exists(p):
             raise RuntimeError(f"nothing pending: run `fam {step1}` first")
         with open(p) as f:
@@ -304,6 +307,247 @@ def told_you_so(memory_id: str, agent: str = "conductor") -> str:
 
 
 @tool
+def inspect(memory_id: str, agent: str = "conductor") -> str:
+    """Inspect one memory: full text, source, provenance, strength, uses, parents and replacement history.
+    Plain equivalent: inspect. Gossip deliberately omits these details."""
+    return _safe(lambda: json.dumps(player(agent).memory.inspect(memory_id), separators=(",", ":")))
+
+
+@tool
+def pin(memory_id: str, agent: str = "conductor") -> str:
+    """Pin a memory: it stops fading and stays out of the attic until unpinned."""
+    def go():
+        row = player(agent).memory.pin(memory_id)
+        return f"pinned {memory_id} ({row['tier']} {row['strength']:.2f})"
+    return _safe(go)
+
+
+@tool
+def unpin(memory_id: str, agent: str = "conductor") -> str:
+    """Unpin a memory: ordinary fading, repression and attic cleanup resume."""
+    def go():
+        row = player(agent).memory.pin(memory_id, False)
+        return f"unpinned {memory_id} ({row['tier']} {row['strength']:.2f})"
+    return _safe(go)
+
+
+@tool
+def forget(memory_id: str, agent: str = "conductor") -> str:
+    """Forget a memory and its superseded predecessors. They leave briefing, recall and inheritance,
+    but remain in the archive so fam restore OLD_ID can undo the decision."""
+    def go():
+        gone = player(agent).memory.forget(memory_id)
+        return f"forgot {', '.join(gone)} (archived; undo with fam restore {memory_id})"
+    return _safe(go)
+
+
+@tool
+def restore(archived_id: str, agent: str = "conductor") -> str:
+    """Restore an archived or forgotten memory as a new short-term memory; prints its new id."""
+    def go():
+        mid = player(agent).memory.restore(archived_id)
+        return f"restored {archived_id} as {mid}"
+    return _safe(go)
+
+
+def _poetry_configured():
+    """Poetry is a full-night extra, never a reason to make a routine night expensive."""
+    if (env("POETRY", "0") or "0").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    m = member()
+    settings = family()._load()["members"][m]
+    return bool(settings.get("poetry") or settings.get("config", {}).get("poetry"))
+
+
+def _step_json(raw):
+    if not raw.lstrip().startswith("{"):
+        raise RuntimeError(raw)
+    out = json.loads(raw)
+    out.pop("answer_with", None)                 # one night, one answer contract
+    return out
+
+
+def _applied(report):
+    if report.startswith("error:"):
+        raise RuntimeError(report[len("error:"):].strip())
+    return report
+
+
+@tool
+def sleep(agent: str = "conductor", full: bool = False, poetry: bool = False,
+          consolidation_only: bool = False) -> str:
+    """Start a night and return one JSON worksheet. Default: Dreams only. --full adds up to 2 probes
+    and 2 excursions; --poetry (or FAM_POETRY=1 / project config poetry=true) adds up to 2 poem pairs.
+    Answer the whole worksheet once with fam sleep-apply --file .fam-answer.json."""
+    def go():
+        if full and consolidation_only:
+            raise ValueError("--full and --consolidation-only are mutually exclusive")
+        if poetry and not full:
+            raise ValueError("--poetry requires --full; routine consolidation stays cheap")
+        with_poems = full and (poetry or _poetry_configured())
+        mode = "full" if full else "consolidation"
+        out = {"mode": mode, "dreams": _step_json(dream_pairs(agent)),
+               "caps": {"probes": 2, "excursions": 2, "poems": 2}}
+        if full:
+            out["probes"] = _step_json(probe_candidates(agent))
+            out["excursions"] = _step_json(excursion_seeds(agent, n=min(2, max(1, EXCURSIONS))))
+            if with_poems:
+                out["poems"] = _step_json(poem_pairs(agent, pairs=2))
+        _pending(agent, "night", {"mode": mode, "poetry": with_poems, "plan": []})
+        out["answer_with"] = (f"write one JSON object to {ANSWER_FILE}, then fam sleep-apply --file {ANSWER_FILE}: "
+                              "{dreams: [...], probes: [...], excursions: [...], poems: [...]}; include only the "
+                              "sections in this worksheet. Dream items use {a,b,op,score,keep,insight}; probe items "
+                              "use {memory,question,status: holds|stale|unclear,finding,evidence}; excursion and poem "
+                              "items use their existing formats.")
+        return json.dumps(_lens(agent, out), separators=(",", ":"))
+    return _safe(go)
+
+
+@tool
+def sleep_apply(answer: str, agent: str = "conductor") -> str:
+    """Finish a night from one batched JSON object. Applies only the stages fam sleep offered; imagined
+    probes and excursions stay out of gossip until waking use confirms them."""
+    def go():
+        pend = _pending(agent, "night")
+        data = json.loads(answer)
+        if not isinstance(data, dict):
+            raise ValueError("the night answer must be one JSON object")
+        unknown = set(data) - {"dreams", "probes", "excursions", "poems"}
+        if unknown:
+            raise ValueError("unknown night sections: " + ", ".join(sorted(unknown)))
+        allowed = {"dreams"} | ({"probes", "excursions"} if pend["mode"] == "full" else set()) \
+                  | ({"poems"} if pend.get("poetry") else set())
+        extra = set(data) - allowed
+        if any(data.get(k) for k in extra):
+            raise ValueError("these sections were not part of this night: " + ", ".join(sorted(extra)))
+        for k in allowed:
+            if not isinstance(data.get(k, []), list):
+                raise ValueError(f"{k} must be a JSON list")
+        if pend["mode"] == "full":                     # check probes before anything is applied
+            offered = set(_pending(agent, "probe")["memory_ids"])
+            probes = data.get("probes", [])
+            if len(probes) > 2:
+                raise ValueError("probes are capped at 2")
+            for item in probes:
+                if not isinstance(item, dict) or item.get("memory") not in offered:
+                    raise ValueError(f"probe was not offered tonight: {item.get('memory') if isinstance(item, dict) else item}")
+            if len(data.get("excursions", [])) > 2:
+                raise ValueError("excursions are capped at 2")
+        with _all_or_nothing():
+            lines = _apply_night(pend, data, agent)
+        _done_pending(agent, "night")
+        return "\n".join(lines)
+    return _safe(go)
+
+
+@contextlib.contextmanager
+def _all_or_nothing():
+    """A night applies whole or not at all: if any section fails, memory, state, family and the pending
+    worksheets go back to how they were, so the same answer can be fixed and applied again."""
+    m = member()
+    dirs = [os.path.dirname(paths(m)[0]), os.path.join(HOME, "family")]
+    tmp = tempfile.mkdtemp(prefix="fam-night-")
+    try:
+        saved = []
+        for i, d in enumerate(dirs):
+            if os.path.isdir(d):
+                shutil.copytree(d, os.path.join(tmp, str(i)), symlinks=True)
+                saved.append((d, os.path.join(tmp, str(i))))
+        try:
+            yield
+        except BaseException:
+            for d, copy in saved:
+                shutil.rmtree(d, ignore_errors=True)
+                shutil.copytree(copy, d, symlinks=True)
+            raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _apply_night(pend, data, agent):
+    """Apply each section the worksheet offered, in order: dreams, then probes, excursions and poems."""
+    reports = {"dreams": _applied(dream_apply(json.dumps(data.get("dreams", [])), agent))}
+    lines = [f"night complete ({pend['mode']}) | {reports['dreams']}"]
+    tensions = [v.get("insight") for v in data.get("dreams", []) if v.get("op") == "tension" and v.get("insight")]
+    lines += [f"- tension: {t} (needs waking ruling)" for t in tensions]
+    if pend["mode"] == "full":
+        reports["probes"] = _applied(probe_apply(json.dumps(data.get("probes", [])), agent))
+        lines.append("- " + reports["probes"])
+        reports["excursions"] = _applied(excursion_apply(json.dumps(data.get("excursions", [])), agent))
+        lines.append("- imagined: " + reports["excursions"])
+        if pend.get("poetry"):
+            reports["poems"] = _applied(poem_apply(json.dumps(data.get("poems", [])), agent))
+            lines.append("- poetry: " + reports["poems"])
+    return lines
+
+
+@tool
+def probe_candidates(agent: str = "conductor", n: int = 2) -> str:
+    """Full-night probes: up to 2 standing memories worth checking against the repo or recent history.
+    Answer with probe_apply, or as the probes section of fam sleep-apply."""
+    def go():
+        k = max(0, min(2, n))
+        store = player(agent).memory
+        idx = store._load()
+        eligible = [(mid, m) for mid, m in idx["m"].items()
+                    if m.get("origin", "waking") in ("waking", "confirmed") and m.get("src") not in ("poem", "probe", "excursion", "prediction")
+                    and not m.get("superseded_by") and not m.get("merged_into")]
+        eligible.sort(key=lambda item: (item[1]["uses"] == 0, store.strength(item[1], idx["beat"]),
+                                        -item[1]["uses"], item[0]), reverse=True)
+        chosen = []
+        for mid, m in eligible[:k]:
+            chosen.append({"memory": mid, "text": store.read(mid), "tier": store.tier(m),
+                           "uses": m["uses"], "origin": m.get("origin", "waking")})
+        _pending(agent, "probe", {"memory_ids": [p["memory"] for p in chosen], "plan": []})
+        return json.dumps({"candidates": chosen, "answer_with": "for each candidate, verify a sharp question against "
+                           "current repo facts or recent decisions; answer {memory,question,status: holds|stale|unclear,"
+                           "finding,evidence}. Findings become quarantined probe notes; stale memories are only flagged."},
+                          separators=(",", ":"))
+    return _safe(go)
+
+
+@tool
+def probe_apply(notes: str, agent: str = "conductor") -> str:
+    """Apply up to 2 full-night probe findings. Never replaces the tested memory: stale results are flagged
+    for an explicit fam revise-history decision after a waking ruling."""
+    def go():
+        pend = _pending(agent, "probe")
+        items = json.loads(notes)
+        if not isinstance(items, list) or len(items) > 2:
+            raise ValueError("probes must be a JSON list capped at 2")
+        allowed = set(pend["memory_ids"])
+        cleaned, seen = [], set()
+        for item in items:
+            mid = item.get("memory")
+            if mid not in allowed or mid in seen:
+                raise ValueError(f"probe was not offered tonight or was answered twice: {mid}")
+            if not (item.get("finding") or "").strip():
+                raise ValueError(f"probe {mid} needs a concrete finding")
+            status = item.get("status", "unclear")
+            if status not in ("holds", "stale", "unclear"):
+                raise ValueError(f"invalid probe status: {status}")
+            seen.add(mid)
+            cleaned.append((mid, status, item))
+        store = player(agent).memory
+        made = []
+        for target, status, item in cleaned:
+            question = (item.get("question") or "Does this memory still match current reality?").strip()
+            text = f"[probe {status}] {question} Finding: {item['finding'].strip()}"
+            if (item.get("evidence") or "").strip():
+                text += f" Evidence: {item['evidence'].strip()}"
+            made.append((store.remember(text, 0.5, "probe", [target]), target, status, item["finding"].strip()))
+        _done_pending(agent, "probe")
+        counts = {s: sum(1 for _, _, x, _ in made if x == s) for s in ("holds", "stale", "unclear")}
+        detail = ", ".join(f"{v} {k}" for k, v in counts.items() if v) or "none"
+        report = f"probes: {len(made)} checked ({detail}); findings quarantined from gossip"
+        stale = next((x for x in made if x[2] == "stale"), None)
+        if stale:
+            report += f"; waking ruling needed: fam revise-history {stale[1]} NEW_ID — {stale[3]}"
+        return report
+    return _safe(go)
+
+
+@tool
 def lessons(agent: str = "conductor") -> str:
     """List this project's blessings-and-curses: hardened lessons that never fade; only settling an argument
     overturns one. Also: fam blessings, fam curses, fam blessing-and-a-curse."""
@@ -328,6 +572,52 @@ def generational_trauma() -> str:
 def take_advice(saying_id: str) -> str:
     """Take the unsolicited advice (s0004) or the baggage (h0005) a relative handed down, into the conductor's memory as an unproven idea (was adopt-saying)."""
     return _safe(lambda: player("conductor").adopt_saying(saying_id))
+
+
+@tool
+def batch(answer: str, agent: str = "conductor") -> str:
+    """Run everyday memory operations in one JSON call: bring-up/recall, told-you-so/cite,
+    never-forget/save, revise-history/replace, vent/note, inspect, pin and unpin. Accepts a list or
+    {operations: [...]}. Validates the whole batch before executing, stops at the first failed operation,
+    and returns {ok, results} without hiding earlier results."""
+    def go():
+        import inspect as inspect_module
+        data = json.loads(answer)
+        ops = data.get("operations") if isinstance(data, dict) else data
+        if not isinstance(ops, list) or not ops or len(ops) > 20:
+            raise ValueError("batch expects 1-20 operations as a JSON list")
+        functions = {"bring-up": bring_up, "recall": bring_up, "told-you-so": told_you_so,
+                     "cite": told_you_so, "never-forget": never_forget, "save": never_forget,
+                     "revise-history": revise_history, "replace": revise_history,
+                     "vent": vent, "note": vent, "inspect": inspect, "pin": pin, "unpin": unpin}
+        validated = []
+        for i, item in enumerate(ops):
+            if not isinstance(item, dict) or not item.get("op"):
+                raise ValueError(f"operation {i} needs an op")
+            name = item["op"].replace("_", "-")
+            if name not in functions:
+                raise ValueError(f"operation {i}: unsupported op {item['op']}")
+            fn = functions[name]
+            kwargs = {k: v for k, v in item.items() if k != "op"}
+            signature = inspect_module.signature(fn)
+            unknown = set(kwargs) - set(signature.parameters)
+            if unknown:
+                raise ValueError(f"operation {i}: unknown fields {', '.join(sorted(unknown))}")
+            kwargs["agent"] = agent
+            try:
+                signature.bind(**kwargs)
+            except TypeError as err:
+                raise ValueError(f"operation {i}: {err}") from None
+            validated.append((name, fn, kwargs))
+        results = []
+        for name, fn, kwargs in validated:
+            result = fn(**kwargs)
+            ok = not result.startswith("error:")
+            results.append({"op": name, "ok": ok, "result": result})
+            if not ok:
+                break
+        return json.dumps({"ok": all(r["ok"] for r in results), "results": results}, separators=(",", ":"))
+    return _safe(go)
 
 
 @tool
@@ -573,10 +863,13 @@ def serve_mcp():
     except ImportError:                                          # 1.x
         from mcp.server.fastmcp import FastMCP as Server
     server = Server("family-matters", instructions=(
-        "Family Matters: this project's long-lived memory. Call gossip first in a task (the briefing). "
-        "never_forget what is worth keeping (with replaces=<old id> when it overturns an earlier memory); "
-        "bring_up before re-deciding something; told_you_so when you relied on a memory; take_sides on "
-        "open arguments. When gossip says therapy is overdue, run the /thats-not-how-i-remember-it skill (a night)."))
+        "Family Matters: this project's long-lived memory. Use the SessionStart briefing, or call gossip if none "
+        "is in context. Call bring_up only for unwritten preferences, conventions, prior rationale or cross-project "
+        "history—not when repository files, types, linters, tests or local patterns answer the question. At task "
+        "completion, use one batch call for applicable told_you_so/cite, never_forget/save (with replaces=<old id> "
+        "when a decision is overturned), revise_history/replace and vent/note operations. Use inspect for provenance; "
+        "pin/unpin controls fading; forget archives and restore undoes. Take_sides on open arguments. When gossip "
+        "says a night is due, run the /thats-not-how-i-remember-it skill (a quick consolidation by default)."))
     for fn in COMMANDS.values():
         server.tool()(fn)
     server.run("stdio")
@@ -584,31 +877,42 @@ def serve_mcp():
 
 # The names from before the rename (Ensemble's `ens`): each still works as an alias, so old habits,
 # old skills and old transcripts keep working.
-ALIASES = {"listen": "gossip", "dinner": "gossip", "read_part": "eavesdrop", "write_note": "vent", "vote": "take_sides",
+ALIASES = {"listen": "gossip", "dinner": "gossip", "brief": "gossip",
+           "read_part": "eavesdrop", "write_note": "vent", "note": "vent", "vote": "take_sides",
            "open_question": "start_argument", "close_question": "settle_argument", "next_beat": "time_heals",
-           "remember": "never_forget", "replace_memory": "revise_history", "recall": "bring_up",
-           "use_memory": "told_you_so", "blessings": "lessons", "curses": "lessons", "blessing_and_a_curse": "lessons",
-           "received_wisdom": "generational_trauma", "adopt_saying": "take_advice",
-           "family_tree": "tree", "approve_generation": "move_out", "decline_generation": "stay_home",
-           "declare_milestone": "midlife_crisis", "approve_kin": "adopt", "family_reunion": "thanksgiving",
-           "whoami": "identity_crisis", "reunion": "thanksgiving"}
+           "remember": "never_forget", "save": "never_forget", "replace_memory": "revise_history",
+           "replace": "revise_history", "recall": "bring_up", "use_memory": "told_you_so", "cite": "told_you_so",
+           "blessings": "lessons", "curses": "lessons", "blessing_and_a_curse": "lessons",
+           "received_wisdom": "generational_trauma", "adopt_saying": "take_advice", "consolidate": "sleep",
+           "family_tree": "tree", "approve_generation": "move_out", "fork_generation": "move_out",
+           "decline_generation": "stay_home", "declare_milestone": "midlife_crisis", "approve_kin": "adopt",
+           "family_reunion": "thanksgiving", "reconcile_family": "thanksgiving",
+           "whoami": "identity_crisis", "where_memory": "identity_crisis", "reunion": "thanksgiving"}
 
 USAGE = """fam: Family Matters, this project's long-lived memory (and its unresolved issues)
 
-  fam gossip                               start here: the briefing. Memories, blessings-and-curses, arguments, advice
-  fam never-forget "text" [--importance 0.7] [--replaces m00003]     fam revise-history m00003 m00009
-  fam bring-up "cue" [--strength 0.9]      fam told-you-so m00012   fam lessons (or blessings, curses)
-  fam vent "what I'm doing"   fam eavesdrop builder   fam take-sides q yes 0.8
+  fam gossip (or brief)                     start here: memories, lessons, arguments, advice
+  fam never-forget "text" [--importance 0.7] [--replaces m00003]     plain: fam save
+  fam bring-up "cue" [--strength 0.9] (or recall)     only when the repo cannot answer
+  fam told-you-so m00012 (or cite)          fam revise-history m00003 m00009 (or replace)
+  fam inspect m00012   fam pin m00012 | fam unpin m00012
+  fam forget m00012    fam restore m00012   archive-backed forget and undo
+  fam batch --file .fam-answer.json         1-20 everyday operations in one validated JSON call
+  fam vent "what I'm doing" (or note)   fam eavesdrop builder   fam take-sides q yes 0.8
+  fam lessons (or blessings, curses)
   fam start-argument q --text "what is being decided"   fam settle-argument q   fam time-heals
-  fam dream-pairs | fam dream-apply --file .fam-answer.json        (therapy: Claude judges)
-  fam poem-weave  | fam weave-apply --file ...   (therapy: older figures woven into one poem)
+  fam sleep [--consolidation-only]              quick night: Dreams only (the default)
+  fam sleep --full [--poetry]                   Dreams + Probes + Excursions; poetry strictly opt-in
+  fam sleep-apply --file .fam-answer.json       apply the whole night's batched JSON answer
+  fam dream-pairs | fam dream-apply --file ...  legacy step-by-step night commands still work
   fam poem-pairs  | fam poem-apply --file ...   fam excursion-seeds | fam excursion-apply --file ...
+  fam probe-candidates | fam probe-apply --file ...
   fam generational-trauma (or received-wisdom)   fam take-advice s0004 (or baggage h0005)
   fam tree   fam thanksgiving   fam identity-crisis
   fam move-out | fam stay-home   fam midlife-crisis "v2 rewrite"   fam adopt other-project
   fam mcp                                  run as an MCP server instead
 Every command takes --agent NAME (default conductor; ignored where it does not apply) and --help.
-JSON for *-apply: --file PATH (a file named .fam-* is deleted once applied), stdin, or one argument.
+JSON commands (batch and *-apply): --file PATH (a file named .fam-* is deleted once applied), stdin, or one argument.
 Old `ens` names (listen, remember, recall, use-memory, lessons, ...) still work.
 Exit status: 0 success, 1 command failed, 2 bad usage. Use -- before text that begins with --."""
 
@@ -645,7 +949,7 @@ def cli(argv):
     if fn is None:
         print(f"unknown command {argv[0]}\n\n{USAGE}"); return 2
     params = inspect.signature(fn).parameters
-    json_param = next((p for p in ("verdicts", "poems", "notes", "woven") if p in params), None)
+    json_param = next((p for p in ("answer", "verdicts", "poems", "notes", "woven") if p in params), None)
     before_dashes = argv[1:argv.index("--")] if "--" in argv[1:] else argv[1:]
     if any(a in ("-h", "--help") for a in before_dashes):
         print(command_help(argv[0], fn, json_param)); return 0
@@ -676,10 +980,13 @@ def cli(argv):
                 i += 2; continue
             if key not in params:
                 return usage_error(f"unknown option {a}")
-            if i + 1 >= len(argv):
-                return usage_error(f"{a} needs a value")
             if key in kwargs:
                 return usage_error(f"{a} given more than once")
+            if params[key].annotation is bool:                # --full, --poetry, --consolidation-only
+                kwargs[key] = True; i += 1
+                continue
+            if i + 1 >= len(argv):
+                return usage_error(f"{a} needs a value")
             kwargs[key] = argv[i + 1]; i += 2
         else:
             pos.append(a); i += 1

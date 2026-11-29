@@ -40,6 +40,7 @@ def test_silly_ideas_are_done_anyway_and_kept():
     note = s.read(rep["excursions"][0])
     assert rep["verdicts"] == {"silly": 1} and note.startswith("[imagined thought-exercise]")
     assert "What if" in ex.seeds[0]
+    assert s._load()["m"][rep["excursions"][0]]["status"] == "imagined"
     assert "imagined, unconfirmed" in s.describe(rep["excursions"][0])
     return f"seed '{ex.seeds[0][:60]}...' -> kept anyway: '{note[:80]}...'"
 
@@ -84,6 +85,7 @@ def test_imagined_hypotheses_can_come_true():
     news = s.remember("ops: the staging db password now rotates weekly", 0.6, "ops")
     m = s._load()["m"]
     assert m[pred]["came_true"] == news and m[hyp]["origin"] == "confirmed" and m[hyp]["confirmed_by"] == news
+    assert m[hyp]["status"] == "confirmed" and m[pred]["status"] == "confirmed"
     assert "imagined, unconfirmed" not in s.describe(hyp)
     return "an imagined hypothesis predicted weekly rotation; 10 beats later a real note reported it, and the hypothesis became confirmed"
 
@@ -115,7 +117,7 @@ def test_experiments_only_run_through_your_runner():
     return "with no runner the experiment stays imagined; with your sandbox it ran and the output joined the note"
 
 
-def test_the_whole_night_with_curiosity():
+def test_automatic_night_is_consolidation_only_even_with_playful_callers():
     ens = MdEnsemble(os.path.join(TMP, "night_ens"), ["conductor"])
     shutil.rmtree(ens.root); ens = MdEnsemble(os.path.join(TMP, "night_ens"), ["conductor"])
     p = Player(ens, "conductor", store("night"), sleep_at=4, poet=HeuristicPoet(),
@@ -125,9 +127,9 @@ def test_the_whole_night_with_curiosity():
         p.remember(t, 0.6)
     heard = p.listen()
     lines = [l for l in heard.splitlines() if l.startswith(("slept", "composed", "wandered"))]
-    assert len(lines) == 3 and os.path.exists(os.path.join(p.memory.root, "excursions.md"))
-    assert "composed from 0" not in heard and "wandered: 2 excursions" in heard
-    return " | ".join(lines)
+    assert len(lines) == 1 and lines[0].startswith("slept")
+    assert not os.path.exists(os.path.join(p.memory.root, "excursions.md"))
+    return "automatic therapy ran Dreams only; configured poems and excursions waited for an explicit full night"
 
 
 if __name__ == "__main__":

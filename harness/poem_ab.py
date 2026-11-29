@@ -117,7 +117,7 @@ def cmd_arms(a):
     def go(arm, r):
         for p in a.projects:
             if night_entry(r, p) is None:
-                lab.do_night(r, p, args(model=a.model, fake=a.fake))
+                lab.do_night(r, p, args(model=a.model, fake=a.fake), full=True)
     ts = [threading.Thread(target=go, args=(arm, r)) for arm, r in runs.items()]
     [t.start() for t in ts]
     [t.join() for t in ts]
@@ -185,8 +185,12 @@ def night_items(r, project, before_texts):
     e = night_entry(r, project)
     if not e or not e.get("transcript"):
         return None
-    by = {"dream": [], "poem": [], "excursion": [], "weave": None}
+    by = {"dream": [], "poem": [], "excursion": [], "weave": None, "night_probe": []}
     for ans in answers(os.path.join(r.dir, e["transcript"])):
+        if isinstance(ans, dict) and {"dreams", "probes", "excursions", "poems"} & set(ans):
+            by.update(dream=ans.get("dreams") or [], poem=ans.get("poems") or [],   # one batched night answer
+                      excursion=ans.get("excursions") or [], night_probe=ans.get("probes") or [])
+            continue
         kind, v = classify(ans)
         if kind == "weave":
             by["weave"] = v
@@ -207,6 +211,11 @@ def night_items(r, project, before_texts):
             if probe:
                 counts["probes"] += 1
                 items.append({"kind": "probe", "memory": tx(w.get(side)), "probe": probe})
+    for pr in by["night_probe"]:                             # full-night probes (fam sleep --full)
+        counts["probes"] += 1
+        items.append({"kind": "probe", "memory": tx(pr.get("memory")),
+                      "probe": f"{pr.get('question')} Finding ({pr.get('status')}): {pr.get('finding')}"
+                               + (f" Evidence: {pr['evidence']}" if pr.get("evidence") else "")})
     for n in by["excursion"]:
         counts["excursions"] += 1
         counts["predictions"] += 1 if n.get("prediction") else 0
