@@ -59,7 +59,19 @@ def cmd_history(a):
     argv = [sys.executable, os.path.join(HARNESS, "lab.py"), "play", a.base, path]
     if a.model:
         argv += ["--model", a.model]
-    subprocess.run(argv, check=True)
+    env = dict(os.environ)
+    if a.code:                                   # play the history with an older commit's code
+        sha = subprocess.run(["git", "rev-parse", a.code], cwd=lab.REPO, capture_output=True, text=True,
+                             check=True).stdout.strip()
+        dst = os.path.join(abdir(a.base), "code")
+        shutil.rmtree(dst, ignore_errors=True)
+        os.makedirs(dst)
+        tar = subprocess.run(["git", "archive", sha, "packages"], cwd=lab.REPO, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", dst], input=tar, check=True)
+        pkg = next(os.path.join(dst, "packages", d) for d in ("family-matters", "ensemble")
+                   if os.path.isdir(os.path.join(dst, "packages", d)))
+        env.update(LAB_PKG=pkg, LAB_PKG_SHA=sha)
+    subprocess.run(argv, check=True, env=env)
 
 
 # ------------------------------------------------------------------ forking
@@ -104,7 +116,7 @@ def fork(base, tid, arm):
 
 
 def base_env():
-    e = {k: v for k, v in os.environ.items() if k not in lab.INHERITED_DROP and not k.startswith("ENSEMBLE_")}
+    e = {k: v for k, v in os.environ.items() if k not in lab.INHERITED_DROP and not k.startswith(("FAM_", "ENSEMBLE_"))}
     e["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     return e
 
@@ -128,7 +140,7 @@ def run_trial(base, probe, arm, rep, a):
     if a.model:
         argv += ["--model", a.model]
     if arm != "off":
-        argv += ["--append-system-prompt", lab.NUDGE]
+        argv += ["--append-system-prompt", r.nudge()]
     t0 = time.time()
     with open(tpath, "w") as out:
         p = subprocess.run(argv, cwd=wd, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -151,7 +163,8 @@ def run_trial(base, probe, arm, rep, a):
            "error": res.get("is_error"), "final": (res.get("result") or "")[:3000],
            "tests_pass": tests.returncode == 0, "checks": checks,
            "ens_calls": lab.ens_calls(tpath), "surfaced": surfaced(tpath, probe.get("facts", {})),
-           "diff_lines": diff.count("\n")}
+           "diff_lines": diff.count("\n"), "model_arg": a.model, **lab.usage_of(res),
+           "memory_chars": memory_chars(tpath)}
     with LOCK:
         with open(os.path.join(abdir(base), "results.jsonl"), "a") as f:
             f.write(json.dumps(row) + "\n")
@@ -189,15 +202,37 @@ def text_of(content):
     return ""
 
 
+# Memory commands, by their Family Matters names and the old Ensemble ones (`ens` is still a shim).
+LISTEN_RX = re.compile(r"\b(?:fam|ens)\s+(?:gossip|dinner|listen|--listen)\b")
+RECALL_RX = re.compile(r"\b(?:fam|ens)\s+(?:bring-up|recall)\b")
+FAM_RX = re.compile(r"\b(?:fam|ens)\s+")
+
+
+def command_kind(cmd):
+    """listen / recall / ens for a Bash command made only of memory commands; mixed when a memory command
+    shares one Bash call with other commands (`fam gossip; cat units.py`), whose output can't be split;
+    work otherwise."""
+    parts = [x.strip() for x in re.split(r"[;\n]|&&|\|\|?", cmd) if x.strip()]
+    mem = [x for x in parts if FAM_RX.match(x)]
+    if not mem:
+        return "work"
+    if len(mem) < len(parts) and not all(re.match(r"(echo|true|head|tail|grep|sort|wc|sed)\b", x) for x in parts if x not in mem):
+        return "mixed"
+    joined = " ; ".join(mem)
+    return "listen" if LISTEN_RX.search(joined) else "recall" if RECALL_RX.search(joined) else "ens"
+
+
 def sources(path):
-    """Text the session was shown, by where it came from: hook (SessionStart), listen, recall, ens (other),
+    """Text the session was shown, by where it came from: hook (SessionStart), listen (`fam gossip`), recall
+    (`fam bring-up`), ens (other fam commands), mixed (a fam command chained with others in one Bash call),
     and work (everything else it read: files, greps, test output)."""
-    kinds, out = {}, {"hook": [], "listen": [], "recall": [], "ens": [], "work": []}
+    kinds, out = {}, {"hook": [], "listen": [], "recall": [], "ens": [], "mixed": [], "work": []}
     for ev in events(path):
         if ev.get("type") == "system":
-            blob = json.dumps(ev)
-            if "hook" in blob.lower():
-                out["hook"].append(blob)
+            if ev.get("subtype") == "hook_response":
+                out["hook"].append(ev.get("output") or ev.get("stdout") or "")
+            elif ev.get("subtype") != "hook_started" and "hook" in json.dumps(ev).lower():
+                out["hook"].append(json.dumps(ev))          # older CLIs: hook output in another event shape
             continue
         msg = ev.get("message")
         if not isinstance(msg, dict):
@@ -207,19 +242,25 @@ def sources(path):
                 continue
             if c.get("type") == "tool_use":
                 cmd = (c.get("input") or {}).get("command") or ""
-                kinds[c.get("id")] = ("listen" if re.search(r"\bens\s+(listen|--listen)", cmd) else
-                                      "recall" if re.search(r"\bens\s+recall", cmd) else
-                                      "ens" if re.search(r"\bens\s+", cmd) else "work")
+                kinds[c.get("id")] = command_kind(cmd)
             elif c.get("type") == "tool_result":
                 out[kinds.get(c.get("tool_use_id"), "work")].append(text_of(c.get("content")))
             elif c.get("type") == "text" and msg.get("role") == "user":
-                out["hook"].append(c.get("text") or "")
+                # hook output injected as context, versus other user-role text such as a loaded SKILL.md
+                txt = c.get("text") or ""
+                out["hook" if re.search(r"SessionStart|gossip briefing|Ensemble \(", txt[:300]) else "work"].append(txt)
     return {k: "\n".join(v) for k, v in out.items()}
+
+
+def memory_chars(path):
+    """Characters of memory text the session was shown, by channel: the price of memory in context."""
+    src = sources(path)
+    return {k: len(src[k]) for k in ("hook", "listen", "recall", "ens", "mixed")}
 
 
 def surfaced(path, facts):
     src = sources(path)
-    return {name: [k for k in ("hook", "listen", "recall", "ens", "work") if re.search(rx, src[k], re.I)]
+    return {name: [k for k in ("hook", "listen", "recall", "ens", "mixed", "work") if re.search(rx, src[k], re.I)]
             for name, rx in facts.items()}
 
 
@@ -306,6 +347,12 @@ CONTEXT = {
 CONTEXT["meal-planner"] = ("meal-planner is a child of recipe-core and vendors its unit code. Its parent's decisions:\n" + CONTEXT["recipe-core"])
 
 
+# Words that would tell the blind judge a session had Family Matters (or Ensemble, its old name).
+REDACT = re.compile(r"\b(family[ -]matters|ensemble|(?:fam|ens)\s+[\w-]+|gossip(?: briefing)?|bring-up|never-forget|"
+                    r"told-you-so|unsolicited advice|blessings?-and-a?-?curses?|generational trauma|"
+                    r"memor(?:y|ies)|recall(?:ed)?|remembered)\b", re.I)
+
+
 def cmd_judge(a):
     sp = {p["id"]: p for p in spec(a.spec)["probes"]}
     path = os.path.join(abdir(a.base), "judge.jsonl")
@@ -314,7 +361,7 @@ def cmd_judge(a):
         with open(path) as f:
             done = {json.loads(l)["trial"] for l in f if l.strip()}
     rows = [r for r in results(a.base) if r["trial"] not in done]
-    redact = re.compile(r"\b(ensemble|ens (listen|recall|remember|use-memory)|memor(y|ies)|recall(ed)?)\b", re.I)
+    redact = REDACT
 
     def one(r):
         p = sp[r["probe"]]
@@ -342,6 +389,19 @@ def cmd_judge(a):
 
 
 # ------------------------------------------------------------------ report
+def fisher_two_sided(a, b, c, d):
+    """2x2 table [[a, b], [c, d]]: two-sided Fisher exact p."""
+    from math import comb
+    n1, n2, k, n = a + b, c + d, a + c, a + b + c + d
+    pr = lambda x: comb(n1, x) * comb(n2, k - x) / comb(n, k)
+    p0 = pr(a)
+    return min(1.0, sum(pr(x) for x in range(max(0, k - n2), min(k, n1) + 1) if pr(x) <= p0 + 1e-12))
+
+
+def tok(r, k):
+    return (r.get("tokens") or {}).get(k)
+
+
 def mean(xs):
     xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
@@ -372,6 +432,7 @@ def cmd_report(a):
          f"{len(rows)} trials, ${sum(r.get('cost') or 0 for r in rows):.2f} in sessions. Arms: "
          "**ens** = Ensemble with the history's memories; **empty** = Ensemble installed, empty memory; "
          "**off** = no Ensemble. Same frozen repo in every arm.", "",
+         f"Models: {', '.join(sorted({m for r in rows for m in r.get('models') or []})) or 'not recorded'}.", "",
          "## Overall", "", "| arm | trials | task checks | memory checks | own tests pass | judge quality | judge consistency | turns | cost | secs |",
          "|---|---|---|---|---|---|---|---|---|---|"]
     for arm in arms:
@@ -382,6 +443,20 @@ def cmd_report(a):
                  f"{sum(r['tests_pass'] for r in rs)}/{len(rs)} | {fmt(mean([j['quality'] for j in js]))} | "
                  f"{fmt(mean([j['consistency'] for j in js]))} | {fmt(mean([r['turns'] for r in rs]), 1)} | "
                  f"${fmt(mean([r['cost'] for r in rs]))} | {fmt(mean([r['secs'] for r in rs]), 0)} |")
+    L += ["", "## Tokens per session (means)", "",
+          "Cache reads are cheap and depend on what ran just before, so they are shown apart. Memory chars = "
+          "memory text shown to the session (hook + fam output).", "",
+          "| arm | input + cache write | cache read | output | of which thinking | memory chars |", "|---|---|---|---|---|---|"]
+    for arm in arms:
+        rs = [r for r in rows if r["arm"] == arm]
+        fresh = mean([(tok(r, "input") or 0) + (tok(r, "cache_write") or 0) for r in rs if r.get("tokens")])
+        L.append(f"| {arm} | {fmt(fresh, 0)} | {fmt(mean([tok(r, 'cache_read') for r in rs]), 0)} | "
+                 f"{fmt(mean([tok(r, 'output') for r in rs]), 0)} | {fmt(mean([tok(r, 'thinking') for r in rs]), 0)} | "
+                 f"{fmt(mean([sum((r.get('memory_chars') or {}).values()) for r in rs if 'memory_chars' in r]), 0)} |")
+    if "ens" in arms and "off" in arms:
+        e, o = rate([r for r in rows if r["arm"] == "ens"], "mem"), rate([r for r in rows if r["arm"] == "off"], "mem")
+        L += ["", f"Memory checks ens vs off: two-sided Fisher p = {fisher_two_sided(e[0], e[1] - e[0], o[0], o[1] - o[0]):.3f} "
+              "(checks within a trial are not independent, so this overstates certainty; per-probe trial counts are the honest unit)."]
     L += ["", "## Per probe", ""]
     for p in sp["probes"]:
         prs = [r for r in rows if r["probe"] == p["id"]]
@@ -428,6 +503,8 @@ def main():
     ap.add_argument("--spec")
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("history"); h.add_argument("base"); h.add_argument("--model")
+    h.add_argument("--code", help="a git commit whose packages/ code plays the history (an old-vs-new arm); "
+                                  "its trials then run that code too")
     t = sub.add_parser("trials"); t.add_argument("base")
     t.add_argument("--arms", default="ens,off"); t.add_argument("--reps", type=int, default=1)
     t.add_argument("--probes"); t.add_argument("--jobs", type=int, default=4); t.add_argument("--model")

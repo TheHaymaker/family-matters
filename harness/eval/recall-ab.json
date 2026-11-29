@@ -1,7 +1,7 @@
 {
   "about": "Does Ensemble improve outcomes on new work? One shared history is played once with Ensemble (recipe-core sessions and a night). Then each probe task runs from that identical frozen state in every arm, several times, and is scored by hidden checks the sessions never see. Arms differ only in memory: 'ens' has Ensemble with the history's memories; 'off' has no Ensemble at all (same repo, same code, same git history); 'empty' has Ensemble installed and nudged but a fresh, empty memory.",
   "projects": ["recipe-core", "meal-planner"],
-  "env": {"ENSEMBLE_SLEEP_AT": "6", "ENSEMBLE_EMBEDDER": "hybrid"},
+  "env": {"FAM_SLEEP_AT": "6", "FAM_EMBEDDER": "hybrid"},
   "history": [
     {"do": "session", "project": "recipe-core", "prompt": "Scaling '1/10 cup vanilla' by 3 prints 0.30000000000000004. Make scaled quantities display cleanly (cooks expect things like '1/3' or '0.3', never float noise). Pick an approach, implement it, add a test."},
     {"do": "session", "project": "recipe-core", "prompt": "Our baker tried the scaler and sent feedback. (1) Spoon and cup amounts should always print as kitchen fractions, down to eighths (1/8, 1/4, 1/3, 1/2, 2/3, 3/4, and mixed numbers like '1 1/2'), never decimals. (2) Anything under 1/8 tsp should just print 'a pinch'. Make format_qty(qty, unit=None) do both, e.g. format_qty(0.04, 'tsp') == 'a pinch' and format_qty(1/3, 'cup') == '1/3'. (3) Not for now, since we don't output grams anywhere yet, but she was firm about it: whenever we do show grams, she wants whole grams only, never something like '14.2 g'. Add tests for (1) and (2)."},

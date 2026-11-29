@@ -32,7 +32,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-PKG = os.path.join(REPO, "packages", "family-matters")
+# LAB_PKG: run another copy of the code, e.g. an old commit unpacked by `ab.py history --code SHA`.
+# A pre-rename copy (ens.py, ENSEMBLE_*, the ensemble skills) is detected and driven by its old names.
+PKG = os.environ.get("LAB_PKG") or os.path.join(REPO, "packages", "family-matters")
 TEST_PROJECTS = os.path.join(REPO, "test-projects")
 RUNS = os.environ.get("LAB_RUNS", os.path.join(REPO, "runs"))
 VENV = os.environ.get("LAB_VENV", os.path.join(REPO, ".lab", "venv"))
@@ -59,6 +61,9 @@ INHERITED_DROP = ("CLAUDE_MEMORY_STORES", "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE", 
                   # hooks (the SessionStart `fam --listen`) silently don't run
                   "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_IGNORE_PERSISTED_TRUST")
 NIGHT_PROMPT = "Run the thats-not-how-i-remember-it skill now: dreams, poems and excursions. Then summarize what changed."
+LEGACY_NUDGE = ("This project uses Ensemble for long-lived memory (the `ensemble` skill, `ens` in Bash). "
+                "Use it as the skill describes.")
+LEGACY_NIGHT_PROMPT = "Run the ensemble-night skill now: dreams, poems and excursions. Then summarize what changed."
 
 
 # ------------------------------------------------------------------ helpers
@@ -111,6 +116,14 @@ class Run:
     def meta(self):
         return rd(os.path.join(self.dir, "meta.json"))
 
+    @property
+    def legacy(self):
+        """Frozen code from before the Family Matters rename (ens.py, ENSEMBLE_* only)."""
+        return not os.path.exists(os.path.join(self.app, "fam.py")) and os.path.exists(os.path.join(self.app, "ens.py"))
+
+    def nudge(self):
+        return LEGACY_NUDGE if self.legacy else NUDGE
+
     def exists(self):
         return os.path.exists(os.path.join(self.dir, "meta.json"))
 
@@ -138,6 +151,8 @@ class Run:
                   "PATH": self.bin + os.pathsep + e.get("PATH", "")})
         e.update(self.meta.get("env", {}))
         e.update(extra or {})
+        for k in [k for k in e if k.startswith("FAM_")]:     # old code reads only ENSEMBLE_*; new code prefers FAM_*
+            e["ENSEMBLE_" + k[4:]] = e[k]
         return e
 
     def fam(self, project, *args, stdin=None, extra_env=None, check=True):
@@ -204,13 +219,18 @@ def new_run(name, projects=None, env=None, scenario=None):
     shutil.copytree(PKG, r.app, ignore=shutil.ignore_patterns("test_*", "*.png", "*.wav", "*.html", "__pycache__",
                                                                "simulate.py", "compare.py", "calibrate.py"))
     os.makedirs(r.bin, exist_ok=True)
-    fam = os.path.join(r.bin, "fam")
-    with open(fam, "w") as f:
-        f.write(f'#!/bin/sh\nexport FAM_HOME="{r.home}"\nexec "{VPY}" "{os.path.join(r.app, "fam.py")}" "$@"\n')
-    with open(os.path.join(r.bin, "ens"), "w") as f:      # the old name, as install.sh leaves it
-        f.write(f'#!/bin/sh\nexec "{fam}" "$@"\n')
+    if r.legacy:                                          # pre-rename code: only `ens`, so fam() maps names back
+        fam = os.path.join(r.bin, "ens")
+        with open(fam, "w") as f:
+            f.write(f'#!/bin/sh\nexport ENSEMBLE_HOME="{r.home}"\nexec "{VPY}" "{os.path.join(r.app, "ens.py")}" "$@"\n')
+    else:
+        fam = os.path.join(r.bin, "fam")
+        with open(fam, "w") as f:
+            f.write(f'#!/bin/sh\nexport FAM_HOME="{r.home}"\nexec "{VPY}" "{os.path.join(r.app, "fam.py")}" "$@"\n')
+        with open(os.path.join(r.bin, "ens"), "w") as f:      # the old name, as install.sh leaves it
+            f.write(f'#!/bin/sh\nexec "{fam}" "$@"\n')
+        os.chmod(os.path.join(r.bin, "ens"), 0o755)
     os.chmod(fam, 0o755)
-    os.chmod(os.path.join(r.bin, "ens"), 0o755)
     for p in projects:
         dst = os.path.join(r.work, p)
         shutil.copytree(os.path.join(TEST_PROJECTS, p), dst, ignore=shutil.ignore_patterns("tasks.json", "__pycache__"))
@@ -218,7 +238,7 @@ def new_run(name, projects=None, env=None, scenario=None):
             os.makedirs(os.path.join(dst, ".claude", "skills", s))
             shutil.copy(os.path.join(r.app, "claude", "skills", s, "SKILL.md"), os.path.join(dst, ".claude", "skills", s))
         settings = {
-            "env": {"FAM_HOME": r.home, "FAM_PROJECT": p},
+            "env": {"FAM_HOME": r.home, "FAM_PROJECT": p, "ENSEMBLE_HOME": r.home, "ENSEMBLE_PROJECT": p},
             "autoMemoryEnabled": False,
             "permissions": {"allow": ALLOWED_TOOLS},
             "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"{fam} --listen"}]}]},
@@ -230,8 +250,10 @@ def new_run(name, projects=None, env=None, scenario=None):
                                                      "commit", "-qm", "start"]):
             subprocess.run(["git", *args], cwd=dst, check=True)
     os.makedirs(r.home, exist_ok=True)
+    code = git_rev() if not os.environ.get("LAB_PKG") else {"sha": os.environ.get("LAB_PKG_SHA", "?"), "dirty": False,
+                                                            "pkg": PKG}
     wr(os.path.join(r.dir, "meta.json"), {"created": now(), "projects": projects, "env": env or {},
-                                           "code": git_rev(), "scenario": scenario})
+                                           "code": code, "legacy": r.legacy, "scenario": scenario})
     snapshot(r, "new")
     say(f"run {name} ready in {r.dir}")
     return r
@@ -291,6 +313,16 @@ def ens_calls(transcript_path):
     return calls
 
 
+def usage_of(result):
+    """Model and token use from a stream-json result event: what the run was really on, and where its
+    tokens went (cache reads are cheap and depend on what ran just before, so cost alone misleads)."""
+    u = result.get("usage") or {}
+    return {"models": sorted((result.get("modelUsage") or {}).keys()),
+            "tokens": {"input": u.get("input_tokens"), "cache_write": u.get("cache_creation_input_tokens"),
+                       "cache_read": u.get("cache_read_input_tokens"), "output": u.get("output_tokens"),
+                       "thinking": (u.get("output_tokens_details") or {}).get("thinking_tokens")}}
+
+
 def run_claude(r, project, prompt, label, a, nudge=True):
     path = os.path.join(r.dir, "transcripts", f"{r.seq():03d}-{label}.jsonl")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -300,7 +332,7 @@ def run_claude(r, project, prompt, label, a, nudge=True):
     if a.model:
         argv += ["--model", a.model]
     if nudge:
-        argv += ["--append-system-prompt", NUDGE]
+        argv += ["--append-system-prompt", r.nudge()]
     say(f"claude: {label}")
     with open(path, "w") as out:
         p = subprocess.run(argv, cwd=os.path.join(r.work, project), env=r.env(project), stdout=out, stdin=subprocess.DEVNULL,
@@ -317,7 +349,7 @@ def run_claude(r, project, prompt, label, a, nudge=True):
     return {"transcript": os.path.relpath(path, r.dir), "exit": p.returncode,
             "cost_usd": result.get("total_cost_usd"), "turns": result.get("num_turns"),
             "error": result.get("is_error"), "result": (result.get("result") or "")[:2000],
-            "ens_calls": ens_calls(path)}
+            "ens_calls": ens_calls(path), **usage_of(result)}
 
 
 def commit_work(r, project, msg):
@@ -358,7 +390,7 @@ def do_night(r, project, a, nudge=True):
         import fake_agent
         info = fake_agent.night(r, project)
     else:
-        info = run_claude(r, project, NIGHT_PROMPT, label, a, nudge)
+        info = run_claude(r, project, LEGACY_NIGHT_PROMPT if r.legacy else NIGHT_PROMPT, label, a, nudge)
     commit_work(r, project, label)
     snap = snapshot(r, label)
     r.log(step="night", project=project, fake=a.fake, snapshot=snap, **info)
@@ -586,7 +618,10 @@ def write_report(r):
     sessions = [e for e in log if e["step"] in ("session", "night")]
     if sessions:
         cost = sum(e.get("cost_usd") or 0 for e in sessions)
-        L += ["## Sessions", "", f"{len(sessions)} sessions, ${cost:.2f} total.", "",
+        models = sorted({m for e in sessions for m in e.get("models") or []}) or ["not recorded"]
+        out_tok = sum((e.get("tokens") or {}).get("output") or 0 for e in sessions)
+        L += ["## Sessions", "", f"{len(sessions)} sessions, ${cost:.2f} total, {out_tok:,} output tokens; "
+              f"model {', '.join(models)}.", "",
               "| # | step | project | task | fam calls | turns | cost | notes |", "|---|---|---|---|---|---|---|---|"]
         for i, e in enumerate(sessions, 1):
             calls = e.get("ens_calls") or []
