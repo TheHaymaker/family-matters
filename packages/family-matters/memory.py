@@ -220,6 +220,8 @@ class MemoryStore:
     def strength(m, now):
         if m.get("lesson"):
             return 1.0                                  # lessons are hardened: they do not fade
+        if m.get("pinned"):
+            return m["s"]                              # explicit user pin: no fade, no repression
         if m["dormant"]:
             return m["s"]
         g = GAMMA[m["c"]] ** (1.0 / (1.0 + m.get("slow", 0.0)))   # dream buffs slow the fade
@@ -235,7 +237,7 @@ class MemoryStore:
         """Anything that has faded below the line goes dormant (and stops fading)."""
         now = idx["beat"]
         for m in idx["m"].values():
-            if not m["dormant"]:
+            if not m["dormant"] and not m.get("pinned"):
                 s = self.strength(m, now)
                 if s < DORMANT:
                     m.update(s=s, t=now, dormant=True)
@@ -253,6 +255,8 @@ class MemoryStore:
         m.update(s=min(S_MAX, s + weight), t=now, dormant=False, uses=m["uses"] + 1, touch=now)
         if m.get("origin") in ("dream", "inherited") and m["uses"] >= self.confirm_uses:
             m["origin"], m["confirmed_at"] = "confirmed", now   # relied on while awake: now a real memory
+            if m.get("status") == "imagined":
+                m["status"] = "confirmed"
         if revived:
             m["revivals"] += 1
 
@@ -347,6 +351,8 @@ class MemoryStore:
                                     "inherited" if source.startswith("family:") else "waking"),
                          "fruitless": 0, "last_sampled": None,
                          "lesson": False, "nights_long": 0, "dream_links": 0}
+        if source in IMAGINED:
+            idx["m"][mid]["status"] = "imagined"       # quarantined from gossip until waking confirmation
         if source not in DREAM_SOURCES and not source.startswith("family:"):
             idx["pressure"] = idx.get("pressure", 0) + 1
         if vec is not None:
@@ -429,6 +435,58 @@ class MemoryStore:
         with open(os.path.join(self.root, "memories", f"{mid}.md")) as f:
             return f.read().rstrip("\n")
 
+    def inspect(self, mid):
+        """Full provenance on demand; gossip stays short and doesn't carry this metadata."""
+        idx = self._load()
+        if mid not in idx["m"]:
+            raise KeyError(f"no memory {mid}")
+        m = idx["m"][mid]
+        keys = ("src", "origin", "status", "uses", "spaced", "revivals", "born", "touch", "pinned",
+                "parents", "replaces", "superseded_by", "merged_into", "confirmed_by", "confirmed_at",
+                "aliases", "gloss", "verdict")
+        out = {"id": mid, "text": self.read(mid), "tier": self.tier(m),
+               "strength": round(self.strength(m, idx["beat"]), 3), "floor": round(m["floor"], 3)}
+        out.update({k: m[k] for k in keys if k in m})
+        out["why"] = ("pinned by the user" if m.get("pinned") else
+                      "hardened lesson" if m.get("lesson") else
+                      "confirmed by waking use" if m.get("origin") == "confirmed" else
+                      "imagined; awaiting waking confirmation" if m.get("status") == "imagined" else
+                      "inherited family context" if m.get("origin") == "inherited" else
+                      "remembered during a waking session")
+        return out
+
+    def pin(self, mid, pinned=True):
+        """Pinning stops fade, repression and attic cleanup until explicitly unpinned."""
+        with self._txn() as idx:
+            if mid not in idx["m"]:
+                raise KeyError(f"no memory {mid}")
+            m = idx["m"][mid]
+            now = idx["beat"]
+            if pinned:
+                self._reanchor(m, now)
+                m.update(pinned=True, dormant=False, touch=now)
+            else:
+                self._reanchor(m, now)                 # resume from here; do not apply missed decay retroactively
+                m["pinned"] = False
+                m["touch"] = now
+            return self._row(mid, m, now)
+
+    def forget(self, mid):
+        """Forget a memory and its superseded predecessors. Everything goes to the restorable archive."""
+        with self._txn() as idx:
+            if mid not in idx["m"]:
+                raise KeyError(f"no memory {mid}")
+            gone, queue = [], [mid]
+            while queue:
+                k = queue.pop(0)
+                if k in idx["m"] and k not in gone:
+                    gone.append(k)
+                    queue.extend(idx["m"][k].get("replaces", []))
+            for t in idx.get("tensions", {}).values():
+                if t["status"] == "open" and {t["a"], t["b"]} & set(gone):
+                    t["status"] = f"resolved:forgotten:{mid}"
+            return self._remove(idx, gone, idx["beat"], forgotten=True)
+
     def _row(self, mid, m, now):
         r = {"id": mid, "tier": self.tier(m), "strength": round(self.strength(m, now), 3),
              "floor": round(m["floor"], 3), "uses": m["uses"], "revivals": m["revivals"], "head": m["head"]}
@@ -436,6 +494,8 @@ class MemoryStore:
             r["superseded_by"] = m["superseded_by"]
         if m.get("replaces"):
             r["replaces"] = list(m["replaces"])
+        if m.get("pinned"):
+            r["pinned"] = True
         return r
 
     def rows(self):
@@ -458,9 +518,10 @@ class MemoryStore:
         the rest, and imagined ones (poems, probes, excursions, predictions) none: recall finds them."""
         now = idx["beat"]
         active = [(self.strength(m, now), mid, m) for mid, m in idx["m"].items()     # replaced: never briefed
-                  if not m["dormant"] and not m.get("lesson") and not m.get("superseded_by") and not m.get("merged_into")]
+                  if (not m["dormant"] or m.get("pinned")) and not m.get("lesson")
+                  and not m.get("superseded_by") and not m.get("merged_into")]
         n_lessons = sum(1 for m in idx["m"].values() if m.get("lesson"))
-        active.sort(reverse=True, key=lambda x: x[0])
+        active.sort(reverse=True, key=lambda x: (x[2].get("pinned", False), x[0]))
         n_dormant = sum(m["dormant"] for m in idx["m"].values())
         imagined = [a for a in active if a[2].get("src") in IMAGINED and a[2].get("origin") != "confirmed"]
         ideas = [a for a in active if a[2].get("origin") == "dream" and a not in imagined]
@@ -471,7 +532,7 @@ class MemoryStore:
         lines = [f"beat {now} | {len(known)} active, " + (f"{n_night} ideas from nights, " if n_night else "")
                  + f"{n_dormant} repressed, {n_lessons} blessings-and-curses | strongest {len(shown)}:"]
         for s, mid, m in shown:
-            tag = " (idea, unconfirmed)" if m.get("origin") == "dream" else ""
+            tag = " (pinned)" if m.get("pinned") else " (idea, unconfirmed)" if m.get("origin") == "dream" else ""
             lines.append(f"{mid} {TIER[m['c']][:5]} {s:.2f}{tag}: {m['head'][:80]}")
         return "\n".join(lines)
 
@@ -896,7 +957,7 @@ class MemoryStore:
         now, protected = idx["beat"], self._protected(idx)
         gone = list(dict.fromkeys(g for g in idx.pop("pending_merge", []) if g in idx["m"]))
         for mid, m in idx["m"].items():
-            if not m["dormant"] or mid in protected or mid in gone or m.get("lesson"):
+            if not m["dormant"] or mid in protected or mid in gone or m.get("lesson") or m.get("pinned"):
                 continue
             grace = MIN_AGE * (1 + m["uses"] + 2 * m["revivals"])
             if m.get("origin") == "dream":                      # an unconfirmed dream idea is a hypothesis
@@ -904,14 +965,20 @@ class MemoryStore:
             idle = now - max(m.get("touch", m["t"]), m["t"])
             if (m.get("fruitless", 0) >= FRUITLESS_K and idle >= grace) or idle >= BACKSTOP * grace:
                 gone.append(mid)
-        if not gone:
-            return []
+        return self._remove(idx, gone, now) if gone else []
+
+    def _remove(self, idx, gone, now, forgotten=False):
+        """Archive and remove ids, rebuilding vector rows so retrieval indexes stay exact."""
+        gone = list(dict.fromkeys(k for k in gone if k in idx["m"]))
         with gzip.open(os.path.join(self.root, "archive.jsonl.gz"), "at") as f:
             for mid in gone:
                 m = idx["m"][mid]
-                f.write(json.dumps({"id": mid, "text": self.read(mid), "archived": now,
-                                    **{k: m.get(k) for k in ("born", "src", "origin", "uses", "revivals", "fruitless",
-                                                             "parents", "superseded_by", "merged_into", "kw")}}) + "\n")
+                row = {"id": mid, "text": self.read(mid), "archived": now,
+                       **{k: m.get(k) for k in ("born", "src", "origin", "uses", "revivals", "fruitless",
+                                                "parents", "superseded_by", "merged_into", "kw")}}
+                if forgotten:
+                    row["forgotten"] = now
+                f.write(json.dumps(row) + "\n")
         for mid in gone:
             del idx["m"][mid]
             p = os.path.join(self.root, "memories", f"{mid}.md")
@@ -929,10 +996,19 @@ class MemoryStore:
                 idx["m"][k]["vi"] = vi
                 if avi:
                     idx["m"][k]["avi"] = avi
+                elif "avi" in idx["m"][k]:
+                    del idx["m"][k]["avi"]
             with open(self._vec_path() + ".tmp", "wb") as f:
                 np.save(f, V)
             os.replace(self._vec_path() + ".tmp", self._vec_path())
         g = set(gone)
+        for m in idx["m"].values():                  # no dangling provenance after deliberate removal
+            for field in ("parents", "replaces"):
+                if field in m:
+                    m[field] = [k for k in m[field] if k not in g]
+            for field in ("superseded_by", "merged_into", "confirmed_by"):
+                if m.get(field) in g:
+                    m.pop(field)
         idx["dream_pairs"] = {k: v for k, v in idx.get("dream_pairs", {}).items()
                               if v not in g and not (set(k.split("|")[:2]) & g)}
         return gone
@@ -1278,6 +1354,8 @@ class MemoryStore:
                     if k in idx["m"]:
                         h = idx["m"][k]
                         h["origin"], h["confirmed_by"] = "confirmed", new_id
+                        if h.get("status") == "imagined":
+                            h["status"] = "confirmed"
                         self._invoke(h, idx["beat"], 0.3)
                 hits.append(pid)
         if hits:
