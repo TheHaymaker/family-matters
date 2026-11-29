@@ -113,9 +113,16 @@ class Player:
         return "\n".join(lines)
 
     def _family_lines(self, fam, items):
-        return [f"family {SHOW_KIND.get(a['kind'], a['kind'])} {a['id']} ("
-                f"{self.family.describe_origin(fam, self.member, a['item'])}, unsolicited, advice only): "
-                f"{a['item']['text']}" for a in items]
+        # bench2: a child shown "unsolicited, advice only" read the parent's rules as optional and about
+        # the parent's code. Say plainly that a convention carries over to the same thing here.
+        if not items:
+            return []
+        head = ("family conventions (unsolicited, but they apply here: the same rule for the same thing in this "
+                "project's code, even when they name the relative's files; set one aside only if this project "
+                "decided otherwise):")
+        return [head] + [f"  {SHOW_KIND.get(a['kind'], a['kind'])} {a['id']} ("
+                         f"{self.family.describe_origin(fam, self.member, a['item'])}): {a['item']['text']}"
+                         for a in items]
 
     @_safe
     def read_part(self, agent: str) -> str:
