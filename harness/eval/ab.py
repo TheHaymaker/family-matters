@@ -59,7 +59,19 @@ def cmd_history(a):
     argv = [sys.executable, os.path.join(HARNESS, "lab.py"), "play", a.base, path]
     if a.model:
         argv += ["--model", a.model]
-    subprocess.run(argv, check=True)
+    env = dict(os.environ)
+    if a.code:                                   # play the history with an older commit's code
+        sha = subprocess.run(["git", "rev-parse", a.code], cwd=lab.REPO, capture_output=True, text=True,
+                             check=True).stdout.strip()
+        dst = os.path.join(abdir(a.base), "code")
+        shutil.rmtree(dst, ignore_errors=True)
+        os.makedirs(dst)
+        tar = subprocess.run(["git", "archive", sha, "packages"], cwd=lab.REPO, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", dst], input=tar, check=True)
+        pkg = next(os.path.join(dst, "packages", d) for d in ("family-matters", "ensemble")
+                   if os.path.isdir(os.path.join(dst, "packages", d)))
+        env.update(LAB_PKG=pkg, LAB_PKG_SHA=sha)
+    subprocess.run(argv, check=True, env=env)
 
 
 # ------------------------------------------------------------------ forking
@@ -128,7 +140,7 @@ def run_trial(base, probe, arm, rep, a):
     if a.model:
         argv += ["--model", a.model]
     if arm != "off":
-        argv += ["--append-system-prompt", lab.NUDGE]
+        argv += ["--append-system-prompt", r.nudge()]
     t0 = time.time()
     with open(tpath, "w") as out:
         p = subprocess.run(argv, cwd=wd, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -491,6 +503,8 @@ def main():
     ap.add_argument("--spec")
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("history"); h.add_argument("base"); h.add_argument("--model")
+    h.add_argument("--code", help="a git commit whose packages/ code plays the history (an old-vs-new arm); "
+                                  "its trials then run that code too")
     t = sub.add_parser("trials"); t.add_argument("base")
     t.add_argument("--arms", default="ens,off"); t.add_argument("--reps", type=int, default=1)
     t.add_argument("--probes"); t.add_argument("--jobs", type=int, default=4); t.add_argument("--model")
