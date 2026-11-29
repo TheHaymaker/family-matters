@@ -1,4 +1,5 @@
 """The Ensemble robustness tests, run against the markdown backend. Run: python3 test_md.py"""
+import json
 import multiprocessing as mp
 import os
 import random
@@ -76,6 +77,37 @@ def test_audit_catches_tampered_summary():
     flags = e.audit()
     assert flags, flags
     return f"hand-edited score.md detected: {flags}"
+
+
+def test_audit_catches_structural_tampering():
+    """A tally can have the right weight and still lie: audit the whole score, its question
+    set and its beat, not just each live question's lean and weight."""
+    e = fresh("audit-structure")
+    e.open_question("db", ["postgres", "sqlite"])
+    e.cast("strings", "db", "postgres", 1.0)
+    path = os.path.join(e.root, "score.md")
+    original = open(path).read()
+
+    def corrupt(change):
+        header, body = original.split("---\n", 2)[1:]
+        meta = json.loads(header)
+        change(meta)
+        open(path, "w").write(f"---\n{json.dumps(meta, separators=(',', ':'))}\n---\n{body}")
+        return e.audit()
+
+    flags = corrupt(lambda m: m["score"]["db"]["shares"].update(postgres=0.0, sqlite=1.0))
+    assert flags and flags[0]["question"] == "db", flags       # same total weight, changed shares
+    flags = corrupt(lambda m: m["score"].update(ghost={"weight": 1.0, "shares": {}}))
+    assert flags and flags[0]["question"] == "ghost", flags    # a question no part opened
+    flags = corrupt(lambda m: m["score"].pop("db"))
+    assert flags and flags[0]["question"] == "db", flags       # a question erased from the summary
+    flags = corrupt(lambda m: m.update(beat=m["beat"] + 1))
+    assert flags == [{"question": "(beat)", "off_by": 1.0}], flags
+    open(path, "w").write("[]\n")
+    assert e.audit() == [{"question": "(score.md)", "off_by": "unreadable"}]
+    open(path, "w").write(original)
+    assert e.audit() == []
+    return "changed option shares, added/removed questions, stale beat and malformed headers all detected"
 
 
 def test_limits():

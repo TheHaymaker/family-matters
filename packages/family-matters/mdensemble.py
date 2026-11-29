@@ -14,6 +14,7 @@ Same public API as ensemble.Ensemble, so tools.Player works on either.
 """
 import fcntl
 import json
+import math
 import os
 import shutil
 from contextlib import contextmanager
@@ -216,21 +217,41 @@ class MdEnsemble:
         return meta["version"], {"note": note, "v": meta["votes"]}
 
     def audit(self, tol=1e-9):
-        """Check that score.md (what agents read) still matches the parts it was built from."""
+        """Check every field in score.md against the parts it was built from.
+
+        Added or removed questions, changed option shares or text, and a stale beat
+        are damage too, even when the numeric vote totals still agree.
+        """
         try:
             with open(os.path.join(self.root, "score.md")) as f:
                 stored, _ = self._parse(f.read())
-        except (OSError, ValueError):
+            if not isinstance(stored, dict) or not isinstance(stored.get("score"), dict):
+                raise ValueError("score header must be an object with a score object")
+            stored_beat, stored_score = stored["beat"], stored["score"]
+        except (OSError, ValueError, TypeError, KeyError):
             return [{"question": "(score.md)", "off_by": "unreadable"}]
+
+        def difference(expected, actual):
+            """Largest numeric difference; infinity for any structural/value mismatch."""
+            if isinstance(expected, dict) and isinstance(actual, dict):
+                if expected.keys() != actual.keys():
+                    return float("inf")
+                return max((difference(expected[k], actual[k]) for k in expected), default=0.0)
+            numbers = (int, float)
+            if (isinstance(expected, numbers) and not isinstance(expected, bool)
+                    and isinstance(actual, numbers) and not isinstance(actual, bool)):
+                if not math.isfinite(expected) or not math.isfinite(actual):
+                    return 0.0 if expected == actual else float("inf")
+                return abs(float(expected) - float(actual))
+            return 0.0 if expected == actual else float("inf")
+
         beat, score = self._tally()
         flags = []
-        for qid, r in score.items():
-            s = stored["score"].get(qid)
-            keys = ("lean", "weight") if "lean" in r else ("weight",)
-            off = max(abs(r[k] - s[k]) for k in keys) if s else float("inf")
-            if s and "verdict" in r and s.get("verdict") != r["verdict"]:
-                off = max(off, 1.0)
-            if stored["beat"] != beat or off > tol:
+        if difference(beat, stored_beat) > tol:
+            flags.append({"question": "(beat)", "off_by": difference(beat, stored_beat)})
+        for qid in sorted(set(score) | set(stored_score)):
+            off = difference(score.get(qid), stored_score.get(qid))
+            if not math.isfinite(off) or off > tol:
                 flags.append({"question": qid, "off_by": round(off, 3)})
         return flags
 
