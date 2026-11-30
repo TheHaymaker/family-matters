@@ -3,31 +3,56 @@
 </p>
 
 <p align="center">
-  <b>Long-lived, per-project memory for Claude Code.</b><br>
-  It never forgets a decision, represses what stops mattering,<br>
-  and hands its baggage down to the projects that come after.
+  <b>Claude Code remembers what you told it, not just what's in the repo.</b><br>
+  Memory that never forgets a decision, lets go of what stops mattering,<br>
+  and hands its conventions down to the projects that come after.
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#why-family-matters">Why</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-the-lab-found">Results</a> ·
+  <a href="#how-it-compares">Compared with others</a>
 </p>
 
 ---
 
-## TL;DR
+## The problem
 
-- **What:** a `fam` CLI, a few Claude Code skills and a SessionStart hook. Claude saves decisions (`fam never-forget`), checks them before re-deciding (`fam bring-up`), and opens every session with a short briefing (`fam gossip`).
-- **Why:** a fresh session only knows what's in the repo. Things that were only ever *said* ("whole grams only, please") get lost. Family Matters keeps them.
-- **Does it work?** In an A/B on real Claude sessions it raised consistency with earlier decisions from **30/48 to 39/48**, and honored a conversation-only preference **3/3 vs 0/3**. It doesn't help where the code already shows the answer. ([details](#what-the-lab-found))
-- **Cost:** about a third more turns per session, about 6% more spend.
-- **Different because** memories [fade unless used](#decay-forgetting-on-purpose), related projects [inherit from each other](#generations-and-generational-trauma), and [nights](#nights) revisit what was learned. See [how it compares](#how-it-compares) with Claude Code's own memory, Copilot, Mem0 and others.
-- **Install:** `cd packages/family-matters && ./install.sh --hook`. No API keys, no server, plain files in `~/.family-matters`.
+Every new Claude Code session starts from the repo. Anything that was only ever *said* is gone: "whole grams only, the baker hates decimals", "we tried Postgres, it was a disaster", "this project shows fractions, not 0.33". So Claude re-asks, re-decides, or quietly does the opposite.
+
+Family Matters gives each project a memory that Claude writes to as it works and hears from at the start of every session.
 
 ```console
+# Monday: the baker mentions it once, in chat.
+> whenever we show grams, whole grams only
+  fam never-forget "Whenever we show grams, whole grams only (the baker asked)"
+
+# Next week, a brand new session. The SessionStart hook briefs Claude:
 $ fam gossip
-beat 0 | changed: none
 memory: 2 active, 0 repressed, 0 blessings-and-curses
   m00001 short 0.80: Whenever we show grams, whole grams only (the baker asked)
   m00002 short 0.70: Errors raise RecipeError, never ValueError
+
+> add a to_grams helper
+  1 tsp sugar → "4 g"        # without memory, 0 of 3 sessions did this: they printed "4.2 g"
 ```
 
+## Why Family Matters
+
+- **It measurably keeps Claude consistent.** In a controlled A/B on real Claude sessions, work stayed consistent with earlier decisions in **40/48** checks with memory against **30/48** without, and an earlier run found nearly the same (39/48). A preference only ever said in chat was honored **3/3 vs 0/3**. ([results](#what-the-lab-found))
+- **It forgets on purpose.** Memories fade unless they're used, and unused ones are repressed out of the briefing. The briefing stays around **200 tokens** whether a project has 20 memories or 2,000.
+- **It knows when you changed your mind.** An overturned decision is marked replaced and never briefed, recalled or handed down again, so the old rule doesn't sneak back.
+- **Projects have families.** A new project born from `recipe-core` starts out hearing its parent's conventions. In the latest check, child projects followed them **12/12**, against **0/12** with no memory.
+- **It sleeps on it.** Cheap nights ($0.17 for a routine one) pair new memories with old ones and catch contradictions; full nights check doubtful memories against the actual code.
+- **Nothing to run.** Plain files in `~/.family-matters`, no API key, no server, no vector database. A CLI, two skills and a SessionStart hook.
+
+**What it won't do:** make Claude better at the work itself (task checks were the same with and without memory), or help where the code already shows the answer. It carries what the repo doesn't hold. That costs about 8% more per session.
+
 ## Install
+
+Needs Claude Code and Python 3.
 
 ```bash
 git clone https://github.com/TheHaymaker/family-matters
@@ -141,18 +166,21 @@ Claude answers the whole night in one file (`fam sleep-apply --file .fam-answer.
 
 This repo is also a lab: `harness/lab.py` runs headless Claude sessions against the [test projects](test-projects) and records what memory looked like after every step.
 
-The recall A/B ([PR #9](https://github.com/TheHaymaker/family-matters/pull/9)) built a history of decisions on a recipe project, then gave fresh sessions new tasks with and without memory (3 reps each, checks plus a blind judge):
+The A/B harness ([`harness/eval/ab.py`](harness/eval/ab.py)) builds a history of decisions on a recipe project, some written into code and some only said in chat. Then it gives fresh sessions new tasks with and without memory, 3 reps each, scored by hidden checks and a blind judge. It has run twice, a few days apart, on different code (ab1 and [bench2](docs/lab/bench2-report.md)), and the gap replicated:
 
 | | with memory | without |
 |---|---|---|
-| did what was asked | 60/60 | 60/60 |
-| **consistent with earlier decisions** | **39/48** | 30/48 |
+| did what was asked | 60/60 | 59/60 |
+| **consistent with earlier decisions** | **40/48** (ab1: 39/48) | 30/48 (ab1: 30/48) |
 | a preference only ever said in chat | **3/3** | 0/3 |
-| a child following its parent's conventions | **6/6** | 0/6 |
-| blind judge: consistency / quality (1 to 5) | **3.61** / 3.72 | 2.94 / 3.67 |
-| turns / cost per session | 11.4 / $0.26 | 8.5 / $0.24 |
+| a child project following its parent's conventions | **12/12** | 0/12 |
+| a child using its parent's 240 ml cup | **3/3** | 0/3 |
+| blind judge: consistency / quality (1 to 5) | **3.56** / 3.78 | 2.72 / 3.44 |
+| turns / cost per session | 11.4 / $0.27 | 7.7 / $0.25 |
 
-Memory doesn't make Claude better at the work. It carries what the repo doesn't hold, almost entirely through the session-start briefing. Dreams and poems played no visible part. Samples are small, so only large effects show. The one failure it found, a child inheriting a decision its parent had overturned, is now fixed (`fam revise-history`).
+The child rows come from the follow-up check after [PR #20](https://github.com/TheHaymaker/family-matters/pull/20); before it, children got 6/12 and 1/3. Nights after the two-tier change cost $0.17 for a routine one and $0.25 for a full one, against $0.42 and $0.54 before.
+
+Memory doesn't make Claude better at the work. It carries what the repo doesn't hold, almost entirely through the session-start briefing. Where the code already shows a decision, both arms scored the same. Samples are small (p = 0.038 on the main row, and checks within a trial aren't independent), so only large effects show. Full write-up: [docs/lab/bench2-report.md](docs/lab/bench2-report.md).
 
 ## How it compares
 
@@ -169,7 +197,7 @@ Family Matters sits on top of Claude Code's own memory rather than replacing it:
 | **Offline processing** | nights: dreams pair new and old memories; full nights add probes and excursions | none documented (an "auto dream" has been reported in testing) | none (rejected as too costly at scale) | session summary at the Stop hook | none | the sleep-time agent | graph building at ingest |
 | **Across projects** | families: advice, baggage, traits and generational trauma pass to related projects | user-level CLAUDE.md applies everywhere | user preferences across repos | per project | scoped by user, agent or session | blocks can be shared between agents | shared graphs by group |
 | **Infrastructure** | plain files, no API key | none | GitHub | local worker, SQLite, model calls | LLM and embedding API, vector store | server with a database, LLM API | Neo4j or similar, LLM API |
-| **Measured effect** | consistency with earlier decisions 30/48 → 39/48 in our A/B | not published for auto memory | PR merge rate 83% → 90% | not published | LoCoMo 92.5, LongMemEval 94.4 (hosted platform) | about 5x less test-time compute at equal accuracy (sleep-time compute paper) | DMR 94.8%; LongMemEval accuracy up to +18.5% (Zep paper) |
+| **Measured effect** | consistency with earlier decisions 30/48 → 40/48 in our A/B (39/48 in an earlier run) | not published for auto memory | PR merge rate 83% → 90% | not published | LoCoMo 92.5, LongMemEval 94.4 (hosted platform) | about 5x less test-time compute at equal accuracy (sleep-time compute paper) | DMR 94.8%; LongMemEval accuracy up to +18.5% (Zep paper) |
 
 **What Family Matters does that the others don't:** memories fade unless they're used, so the briefing stays small however much is stored; overturned decisions are tracked and kept out of later sessions and child projects; and related projects inherit from each other.
 
@@ -189,6 +217,7 @@ Sources: [Claude Code memory](https://code.claude.com/docs/en/memory), [Copilot 
 | [`packages/family-matters`](packages/family-matters) | the `fam` CLI, skills, hook, MCP server and the memory engine |
 | [`test-projects`](test-projects) | small related projects for Claude sessions to work on, each with a `tasks.json` |
 | [`harness`](harness) | `lab.py`: runs sessions and nights in isolated homes, with snapshots and a report |
+| [`docs/lab`](docs/lab) | lab write-ups behind the numbers in this README |
 | [`assets`](assets) | logo and banner |
 
 ```bash
