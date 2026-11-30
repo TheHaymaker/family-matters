@@ -50,6 +50,27 @@ Storage and the engine docs below keep the engine's words, so nothing on disk ch
 | `fam midlife-crisis "v2 rewrite"` | declare a milestone now | declare-milestone |
 | `fam adopt other-project` | approve proposed kinship | approve-kin |
 | `fam tree` / `fam identity-crisis` | draw the family / where this project lives | family-tree / whoami |
+| `fam did-i-do-that "..." --memory-id m00003 --correction "..."` (or `/did-i-do-that`, `fam correct`) | own a memory slip and fix it in one call: `outdated` (replace), `wrong` (replace or forget), `missing` (save), `caught` (a memory stopped a mistake: cite it). Logged per project, then a small celebration window opens | remember --replaces / forget / use-memory |
+| `fam celery-man` (or `/celery-man`) | give me Celery Man: a 200 by 200 window with a GIF, nothing else | |
+| `fam home-movies urkel PATH_OR_URL` | pick the GIF a window shows (`--reset` for the original art, `--preview` to see it) | |
+
+### Celebration windows
+
+`fam did-i-do-that` and `fam celery-man` open a small window in a detached process, so the command returns
+at once. The window is a Tk window when Python has Tk, else a Chromium-family browser in app mode, else a new
+browser window. It never opens where nobody could see it: CI, an SSH session, Linux with no `DISPLAY` or
+`WAYLAND_DISPLAY`, or `FAM_CELEBRATE=0` (the lab harness sets that). `FAM_CELEBRATE=1` forces it on.
+
+The bundled GIFs are original art in the project's palette. Clips from the show or the Celery Man sketch are
+someone else's footage, so they are never shipped here; to use one you have, point at it yourself:
+
+```bash
+fam home-movies urkel ~/Pictures/did-i-do-that.gif      # or an https URL to a .gif, downloaded once and cached
+fam home-movies celery-man https://example.com/celery.gif --preview
+fam home-movies                                          # what each window shows now
+```
+
+`FAM_DID_I_DO_THAT_GIF` and `FAM_CELERY_MAN_GIF` override the choice for one shell.
 
 ## Under the hood: the shared-score engine
 
@@ -92,6 +113,7 @@ bins 80-457   PARTS   one OFDM band per agent (QPSK, zlib, CRC32), 953 compresse
 | `dreams.py`, `poets.py`, `explorers.py`, `test_sleep.py`, `test_lessons.py`, `test_poems.py`, `test_excursions.py` | dream judges, poets, explorers and their tests |
 | `family.py`, `family_view.py`, `test_family.py`, `test_generations.py` | families of projects: traits, marks (generational trauma), sayings (advice), heirlooms (baggage), reunions, coming of age, kinship |
 | `fam.py`, `install.sh`, `claude/skills/*`, `test_claude_code.py` | Claude Code: the `fam` command and MCP mode, installer, skills, tests |
+| `celebrate.py`, `celebrate/*.gif`, `test_celebrate.py` | the did-i-do-that and Celery Man windows (standard library only) and their original art |
 | `compare.py` | runs the benchmark on both backends and draws `head_to_head.png` |
 
 ## Use with Google ADK

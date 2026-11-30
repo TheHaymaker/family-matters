@@ -44,6 +44,12 @@ the conductor (the default). The old `ens` names (`listen`, `remember`, `recall`
      `fam revise-history m00003 m00009`.
    - Nothing to cite or save: skip the call.
 
+## When a memory slips
+
+If a memory turns out outdated or wrong, something should have been remembered and wasn't, or a memory
+just caught a mistake (yours or the user's), use the `did-i-do-that` skill instead of the batch for that
+one fix: `fam did-i-do-that "what happened" --memory-id m00003 --correction "..."`.
+
 ## Arguments with other agents
 
 - Conductor: `fam start-argument rotate-weekly --text "Should staging creds rotate weekly?"`

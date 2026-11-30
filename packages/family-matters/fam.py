@@ -351,6 +351,107 @@ def restore(archived_id: str, agent: str = "conductor") -> str:
     return _safe(go)
 
 
+MOMENTS = ("outdated", "wrong", "missing", "caught")
+
+
+@tool
+def did_i_do_that(what: str, kind: str = "", memory_id: str = "", correction: str = "",
+                  importance: float = 0.7, no_window: bool = False, agent: str = "conductor") -> str:
+    """Did I do that? Own a memory slip, fix it in one call, and celebrate (a little window opens).
+    what: one line on what happened. kind (worked out from the other options when left out):
+      outdated  memory_id + correction: the correction replaces the stale memory
+      wrong     memory_id, + correction to replace it, or none to forget it (archived, restorable)
+      missing   correction: saved as the memory that should have been there
+      caught    memory_id: a memory stopped a mistake; it is cited (told-you-so) and gets stronger
+    Each moment is kept in the project's did-i-do-that log. --no-window skips the celebration;
+    windows never open where nobody could see them (CI, SSH, no display, FAM_CELEBRATE=0)."""
+    def go():
+        k = (kind or "").strip().lower()
+        if not k:
+            k = ("outdated" if memory_id and correction else "missing" if correction else
+                 "caught" if memory_id else "")
+        if k not in MOMENTS:
+            raise ValueError(f"kind must be one of {', '.join(MOMENTS)}" if k else
+                             "say what to fix: --memory-id, --correction, or both")
+        if k in ("outdated", "wrong", "caught") and not memory_id:
+            raise ValueError(f"{k} needs --memory-id (the memory at fault; fam bring-up finds it)")
+        if k in ("outdated", "missing") and not correction:
+            raise ValueError(f"{k} needs --correction (the memory as it should read)")
+        if k == "caught" and correction:
+            raise ValueError("caught means the memory was right: leave out --correction")
+        p = player(agent)
+        if memory_id:
+            p.memory.inspect(memory_id)                       # a typo'd id fails here, before anything changes
+        if correction:
+            fixed = p.remember(correction, importance, memory_id if k in ("outdated", "wrong") else "")
+        elif k == "wrong":
+            gone = p.memory.forget(memory_id)
+            fixed = f"forgot {', '.join(gone)} (archived; undo with fam restore {memory_id})"
+        else:
+            fixed = p.use_memory(memory_id)
+        if fixed.startswith("error:"):
+            return fixed
+        new_id = (re.match(r"stored (m\d+)", fixed) or [None, ""])[1]
+        log = os.path.join(paths(member())[0], "did-i-do-that.jsonl")
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "a") as f:
+            f.write(json.dumps({"beat": p.memory._load()["beat"], "agent": agent, "kind": k, "what": what,
+                                "memory_id": memory_id, "new_id": new_id}) + "\n")
+        with open(log) as f:
+            n = sum(1 for line in f if line.strip())
+        import celebrate
+        party = "(no window: --no-window)" if no_window else celebrate.show("did-i-do-that", HOME)
+        return f"Did I do that? ({k}, moment #{n} for this project) {fixed} {party}"
+    return _safe(go)
+
+
+@tool
+def celery_man() -> str:
+    """Give me Celery Man: opens a small window with the Celery Man GIF. That's all it does. Nothing
+    opens where nobody could see it (CI, SSH, no display, FAM_CELEBRATE=0)."""
+    import celebrate
+    return _safe(lambda: "Celery Man, loaded. " + celebrate.show("celery-man", HOME))
+
+
+@tool
+def home_movies(which: str = "", source: str = "", reset: bool = False, preview: bool = False) -> str:
+    """Home movies: choose the GIF a celebration shows. which is did-i-do-that (or urkel) or celery-man;
+    source is a local .gif path or an https URL to a GIF (downloaded once, then cached). --reset goes back to
+    the bundled original art; --preview opens the window. With no arguments, lists what each shows now."""
+    import celebrate
+
+    def go():
+        config = celebrate.load_config(HOME)
+        if not which:
+            return "\n".join(f"{k}: {celebrate.source_for(k, HOME)}"
+                             + ("" if config.get(k) else " (the original art)") for k in celebrate.KINDS)
+        k = celebrate.kind_name(which)
+        if preview and not (source or reset):
+            return f"{k}: {celebrate.source_for(k, HOME)} {celebrate.show(k, HOME)}"
+        if reset:
+            config.pop(k, None)
+            celebrate.save_config(HOME, config)
+            return f"{k} shows the original art again"
+        if not source:
+            return f"{k}: {celebrate.source_for(k, HOME)}"
+        if celebrate.is_url(source):
+            if not source.startswith("https://"):
+                raise ValueError("use an https URL")
+            chosen = source
+        else:
+            chosen = os.path.abspath(os.path.expanduser(source))
+            if not os.path.isfile(chosen):
+                raise ValueError(f"no file at {chosen}")
+            with open(chosen, "rb") as f:
+                if not f.read(4).startswith(b"GIF8"):
+                    raise ValueError(f"{chosen} is not a GIF")
+        config[k] = chosen
+        celebrate.save_config(HOME, config)
+        return f"{k} now shows {chosen}" + (f" {celebrate.show(k, HOME)}" if preview else
+                                            f". See it: fam home-movies {k} --preview")
+    return _safe(go)
+
+
 def _poetry_configured():
     """Poetry is a full-night extra, never a reason to make a routine night expensive."""
     if (env("POETRY", "0") or "0").strip().lower() in ("1", "true", "yes", "on"):
@@ -901,7 +1002,9 @@ ALIASES = {"listen": "gossip", "dinner": "gossip", "brief": "gossip",
            "family_tree": "tree", "approve_generation": "move_out", "fork_generation": "move_out",
            "decline_generation": "stay_home", "declare_milestone": "midlife_crisis", "approve_kin": "adopt",
            "family_reunion": "thanksgiving", "reconcile_family": "thanksgiving",
-           "whoami": "identity_crisis", "where_memory": "identity_crisis", "reunion": "thanksgiving"}
+           "whoami": "identity_crisis", "where_memory": "identity_crisis", "reunion": "thanksgiving",
+           "oops": "did_i_do_that", "correct": "did_i_do_that", "give_me_celery_man": "celery_man",
+           "gif": "home_movies", "celebrations": "home_movies"}
 
 USAGE = """fam: Family Matters, this project's long-lived memory (and its unresolved issues)
 
@@ -911,6 +1014,9 @@ USAGE = """fam: Family Matters, this project's long-lived memory (and its unreso
   fam told-you-so m00012 (or cite)          fam revise-history m00003 m00009 (or replace)
   fam inspect m00012   fam pin m00012 | fam unpin m00012
   fam forget m00012    fam restore m00012   archive-backed forget and undo
+  fam did-i-do-that "what happened" --memory-id m00003 --correction "..."   own a memory slip, fix it, celebrate
+                                            (kinds: outdated, wrong, missing, caught; plain: fam correct)
+  fam celery-man                            give me Celery Man   fam home-movies urkel PATH_OR_URL   pick the GIFs
   fam batch --file .fam-answer.json         1-20 everyday operations in one validated JSON call
   fam vent "what I'm doing" (or note)   fam eavesdrop builder   fam take-sides q yes 0.8
   fam lessons (or blessings, curses)

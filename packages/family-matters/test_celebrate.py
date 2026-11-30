@@ -1,0 +1,95 @@
+"""Did I do that? and Celery Man: the correction flow, the GIF choice, and windows that stay quiet with no screen.
+Run: python3 -m pytest test_celebrate.py"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+import celebrate
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FAM = [sys.executable, os.path.join(HERE, "fam.py")]
+HEADLESS = {"FAM_CELEBRATE": "", "DISPLAY": "", "WAYLAND_DISPLAY": "", "CI": "", "SSH_CONNECTION": "",
+            "SSH_CLIENT": "", "SSH_TTY": ""}
+
+
+def run(args, home, **env_extra):
+    env = dict(os.environ, FAM_HOME=home, FAM_PROJECT="proj", PYTHONWARNINGS="ignore", **HEADLESS)
+    env.update(env_extra)
+    r = subprocess.run(FAM + args, capture_output=True, text=True, env=env, timeout=120)
+    return r.returncode, r.stdout.strip()
+
+
+def test_windows_only_where_someone_can_see_them():
+    ok = lambda e, p: celebrate.window_ok(e, p)[0]                      # noqa: E731
+    assert ok({}, "darwin") and ok({}, "win32")
+    assert not ok({}, "linux") and ok({"DISPLAY": ":0"}, "linux") and ok({"WAYLAND_DISPLAY": "wayland-0"}, "linux")
+    assert not ok({"SSH_CONNECTION": "1.2.3.4 5 6.7.8.9 22"}, "darwin")
+    assert ok({"SSH_CONNECTION": "x", "DISPLAY": "localhost:10.0"}, "linux")      # X11 forwarding reaches the user
+    assert not ok({"CI": "true", "DISPLAY": ":0"}, "linux")
+    assert not ok({"FAM_CELEBRATE": "0"}, "darwin") and ok({"FAM_CELEBRATE": "1", "CI": "1"}, "linux")
+
+
+def test_the_four_kinds_fix_memory_and_are_logged():
+    h = tempfile.mkdtemp()
+    run(["never-forget", "Quantities show as decimals"], h)
+    run(["never-forget", "Errors raise RecipeError, never ValueError"], h)
+    run(["never-forget", "The API key lives in the repo"], h)
+    code, out = run(["did-i-do-that", "printed 0.33 cups", "--memory-id", "m00001",
+                     "--correction", "Quantities show as fractions"], h)
+    assert code == 0 and "(outdated, moment #1" in out and "replacing m00001" in out and "no window" in out, out
+    code, out = run(["did-i-do-that", "a memory stopped a ValueError", "--memory-id", "m00002"], h)
+    assert code == 0 and "(caught, moment #2" in out, out
+    code, out = run(["did-i-do-that", "that was never true", "--kind", "wrong", "--memory-id", "m00003"], h)
+    assert code == 0 and "forgot m00003" in out, out
+    code, out = run(["correct", "nobody wrote this down", "--correction", "Oven temperatures are Celsius"], h)
+    assert code == 0 and "(missing, moment #4" in out, out
+    briefing = run(["gossip"], h)[1]
+    assert "fractions" in briefing and "Celsius" in briefing and "decimals" not in briefing and "API key" not in briefing
+    log = os.path.join(h, "projects", "proj", "state", "did-i-do-that.jsonl")
+    with open(log) as f:
+        moments = [json.loads(line) for line in f]
+    assert [m["kind"] for m in moments] == ["outdated", "caught", "wrong", "missing"]
+    assert moments[0]["new_id"] == "m00004" and moments[1]["memory_id"] == "m00002"
+
+
+def test_nothing_changes_on_a_bad_call():
+    h = tempfile.mkdtemp()
+    run(["never-forget", "Quantities show as decimals"], h)
+    assert run(["did-i-do-that", "x"], h)[0] == 1                                     # nothing to fix
+    assert run(["did-i-do-that", "x", "--memory-id", "m00099", "--correction", "y"], h)[0] == 1   # no such memory
+    assert run(["did-i-do-that", "x", "--kind", "missing"], h)[0] == 1                # missing needs a correction
+    assert run(["did-i-do-that", "x", "--kind", "caught", "--memory-id", "m00001", "--correction", "y"], h)[0] == 1
+    assert run(["gossip"], h)[1].count("m0000") == 1
+    assert not os.path.exists(os.path.join(h, "projects", "proj", "state", "did-i-do-that.jsonl"))
+
+
+def test_celery_man_and_home_movies():
+    h, art = tempfile.mkdtemp(), tempfile.mkdtemp()
+    code, out = run(["celery-man"], h)
+    assert code == 0 and out == "Celery Man, loaded. (no window: no display)", out
+    assert "(no window: celebrations are off" in run(["give-me-celery-man"], h, FAM_CELEBRATE="0")[1]
+    gif, txt = os.path.join(art, "mine.gif"), os.path.join(art, "notes.txt")
+    with open(gif, "wb") as f:
+        f.write(b"GIF89a" + b"\0" * 20)
+    with open(txt, "w") as f:
+        f.write("not a gif")
+    assert run(["home-movies", "urkel", gif], h)[0] == 0
+    assert run(["home-movies", "celery-man", txt], h)[0] == 1
+    assert run(["home-movies", "celery-man", "http://example.com/x.gif"], h)[0] == 1    # https only
+    assert run(["home-movies", "celery-man", "https://example.com/x.gif"], h)[0] == 0
+    listing = run(["home-movies"], h)[1]
+    assert f"did-i-do-that: {gif}" in listing and "celery-man: https://example.com/x.gif" in listing
+    run(["home-movies", "urkel", "--reset"], h)
+    assert "did-i-do-that.gif (the original art)" in run(["home-movies"], h)[1]
+
+
+def test_bundled_art_and_gif_timing():
+    for k, spec in celebrate.KINDS.items():
+        path = os.path.join(celebrate.ART, spec["art"])
+        with open(path, "rb") as f:
+            assert f.read(4) == b"GIF8", k
+        delays = celebrate.gif_delays(path)
+        assert len(delays) > 10 and all(d >= 20 for d in delays), k
+    assert celebrate.kind_name("Urkel") == "did-i-do-that" and celebrate.kind_name("celery") == "celery-man"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install Family Matters for Claude Code.
-#   ./install.sh            the `fam` command and the skills (family-matters, and the night: thats-not-how-i-remember-it
-#                           plus seven alias skills named after other family sayings)
+#   ./install.sh            the `fam` command and the skills (family-matters, did-i-do-that, celery-man, and the night:
+#                           thats-not-how-i-remember-it plus seven alias skills named after other family sayings)
 #   ./install.sh --hook     also: family gossip (`fam --listen`) at the start of every Claude Code session
 #   ./install.sh --mcp      also: register `fam mcp` as an MCP server (user scope)
 # Re-run any time to update. Nothing outside ~/.family-matters, ~/.local/bin/{fam,ens} and ~/.claude is touched.
@@ -44,6 +44,8 @@ for f in "$SRC"/*.py "$SRC/requirements.txt" "$SRC/README.md"; do
   cp "$f" "$APP/"
 done
 rm -f "$APP/ens.py"                                 # renamed to fam.py
+mkdir -p "$APP/celebrate"                           # the celebration windows' original art
+cp "$SRC"/celebrate/*.gif "$APP/celebrate/"
 
 if [ ! -x "$VENV/bin/python" ]; then
   echo "-> python environment in $VENV"
@@ -69,7 +71,7 @@ exec "$BIN/fam" "\$@"
 EOF
 chmod +x "$BIN/fam" "$BIN/ens"
 
-echo "-> skills in $SKILLS (family-matters, thats-not-how-i-remember-it and its aliases)"
+echo "-> skills in $SKILLS (family-matters, did-i-do-that, celery-man, thats-not-how-i-remember-it and its aliases)"
 for d in "$SRC"/claude/skills/*/; do
   s="$(basename "$d")"
   mkdir -p "$SKILLS/$s"

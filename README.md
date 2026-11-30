@@ -46,7 +46,7 @@ memory: 2 active, 0 repressed, 0 blessings-and-curses
 - **It knows when you changed your mind.** An overturned decision is marked replaced and never briefed, recalled or handed down again, so the old rule doesn't sneak back.
 - **Projects have families.** A new project born from `recipe-core` starts out hearing its parent's conventions. In the latest check, child projects followed them **12/12**, against **0/12** with no memory.
 - **It sleeps on it.** Cheap nights ($0.17 for a routine one) pair new memories with old ones and catch contradictions; full nights check doubtful memories against the actual code.
-- **Nothing to run.** Plain files in `~/.family-matters`, no API key, no server, no vector database. A CLI, two skills and a SessionStart hook.
+- **Nothing to run.** Plain files in `~/.family-matters`, no API key, no server, no vector database. A CLI, a few skills and a SessionStart hook.
 
 **What it won't do:** make Claude better at the work itself (task checks were the same with and without memory), or help where the code already shows the answer. It carries what the repo doesn't hold. That costs about 8% more per session.
 
@@ -63,6 +63,19 @@ cd family-matters/packages/family-matters
 You get the `fam` command, the `family-matters` and `thats-not-how-i-remember-it` skills, and a SessionStart hook that runs the briefing. Your `~/.claude/settings.json` is backed up and merged. Then just work: Claude uses the skills on its own. From a terminal, try `fam gossip`, `fam bring-up "..."`, `fam tree` and `fam help`.
 
 The [package README](packages/family-matters/README.md) has every command and what the family calls things.
+
+## Did I do that?
+
+When a memory turns out stale, wrong or missing, or a memory catches a mistake just in time, Claude runs
+`/did-i-do-that`. One command fixes the memory (replaces it, forgets it, saves the missing one, or cites the
+one that saved the day), logs the moment, and opens a small window to celebrate. `/celery-man` just opens a
+window. Both stay quiet in headless and SSH sessions, and the GIFs are yours to choose (`fam home-movies`).
+
+```console
+> no, we show fractions now, not decimals
+  fam did-i-do-that "printed 0.33 cups" --memory-id m00004 --correction "Quantities show as fractions (1/3 cup): changed in November"
+  Did I do that? (outdated, moment #3 for this project) stored m00019, replacing m00004 (a window just opened)
+```
 
 ## How it works
 
