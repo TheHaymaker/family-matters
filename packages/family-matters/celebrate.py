@@ -5,8 +5,9 @@ once, and it is skipped quietly wherever nobody could see it: CI, an SSH session
 display, or FAM_CELEBRATE=0. FAM_CELEBRATE=1 forces it on.
 
 What it shows: the GIF you chose with `fam home-movies` (a local file or an https URL), else any GIF in
-celebrate/local/ named after the celebration (git-ignored: your own clips go there), else the original art
-in celebrate/. The repo is public, so show footage is never committed; it lives in celebrate/local/.
+celebrate/local/ named after the celebration (git-ignored: your own clips go there), else one of the public
+GIFs in LINKS (fetched on first use and cached; the repo stores links, never copies), else the original art
+in celebrate/, which is also what shows when a GIF can't be fetched.
 
 How it opens, best first: a Tk window (animated, sized to fit, always on top); a Chromium-family
 browser in app mode (a small chromeless window); a new browser window. Only the standard library.
@@ -30,6 +31,22 @@ ART = os.path.join(HERE, "celebrate")
 KINDS = {
     "did-i-do-that": {"title": "Did I do that?", "art": "did-i-do-that.gif", "box": (420, 420), "close_after": 8},
     "celery-man": {"title": "Celery Man", "art": "celery-man.gif", "box": (240, 360), "close_after": 0},
+}
+# Public GIFs the windows link to by default (downloaded once on first use, then cached). The repo stores
+# only these links, never copies. If none can be fetched (offline, a link went away), the original art shows.
+LINKS = {
+    "did-i-do-that": [
+        "https://tvovermind.com/wp-content/uploads/2012/11/steve-urkel-gif-15.gif",
+        "https://media.giphy.com/media/3o6ozqsBFj3hSL95Go/giphy.gif",
+        "https://media.giphy.com/media/DzzdoIlW38Ody/giphy.gif",
+        "https://media.giphy.com/media/lflKHYkWqF33y/giphy.gif",
+    ],
+    "celery-man": [
+        "https://media.tenor.com/gQBM94Hh9CsAAAAM/dance-dancing.gif",
+        "https://media.tenor.com/1iOUXZFLpBgAAAAM/dance-dancing.gif",
+        "https://i.gifer.com/origin/a6/a66e2cfa32ed09b76eb55bc7a446c518_w200.gif",
+        "https://media.tenor.com/-jwpqNtyGDMAAAAM/paul-rudd-dancing.gif",
+    ],
 }
 NICKNAMES = {"urkel": "did-i-do-that", "did_i_do_that": "did-i-do-that", "celery": "celery-man",
              "celery_man": "celery-man"}
@@ -101,7 +118,7 @@ def source_for(kind, home, environ=None):
     e = os.environ if environ is None else environ
     env_key = "FAM_" + kind.upper().replace("-", "_") + "_GIF"
     chosen = e.get(env_key) or (random.choice(sources(kind, home)) if sources(kind, home) else "")
-    return chosen or default_art(kind)
+    return chosen or default_art(kind, e)
 
 
 def own_clips(kind):
@@ -115,9 +132,20 @@ def own_clips(kind):
         return []
 
 
-def default_art(kind):
+def original_art(kind):
+    return os.path.join(ART, KINDS[kind]["art"])
+
+
+def default_art(kind, environ=None):
+    """Your clips in celebrate/local/, else one of the default links (FAM_CELEBRATE_LINKS=0 turns those off),
+    else the original art."""
+    e = os.environ if environ is None else environ
     clips = own_clips(kind)
-    return random.choice(clips) if clips else os.path.join(ART, KINDS[kind]["art"])
+    if clips:
+        return random.choice(clips)
+    if LINKS.get(kind) and (e.get("FAM_CELEBRATE_LINKS") or "1").strip().lower() not in OFF:
+        return random.choice(LINKS[kind])
+    return original_art(kind)
 
 
 def show(kind, home):
@@ -290,15 +318,18 @@ document.onkeydown=function(){{window.close()}};
 def window(kind, home):
     kind = kind_name(kind)
     source = source_for(kind, home)
-    local = _cached(source, home) if is_url(source) else (source if os.path.exists(source) else None)
-    if local is None and not is_url(source):
-        source = local = default_art(kind)                          # a configured file that went missing
+    if is_url(source):
+        local = _cached(source, home)
+        if local is None and source in LINKS.get(kind, []):       # a default link: try one more before giving up
+            spare = [u for u in LINKS[kind] if u != source]
+            local = _cached(random.choice(spare), home) if spare else None
+    else:
+        local = source if os.path.exists(source) else None
+    local = local or original_art(kind)                           # offline, a dead link, or a missing file
     try:
-        if local is None:
-            raise ValueError("could not download it; the browser can try")
         _tk_window(kind, local)
     except Exception:
-        _browser_window(kind, local or source, home)
+        _browser_window(kind, local, home)
 
 
 if __name__ == "__main__":

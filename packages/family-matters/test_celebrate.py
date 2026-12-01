@@ -88,7 +88,8 @@ def test_celery_man_and_home_movies():
     assert f"did-i-do-that: {gif}, {other}" in run(["home-movies"], h)[1]
     assert {celebrate.source_for("did-i-do-that", h, {}) for _ in range(40)} == {gif, other}
     run(["home-movies", "urkel", "--reset"], h)
-    assert "did-i-do-that.gif (the original art)" in run(["home-movies"], h)[1]
+    assert "did-i-do-that: one of 4 public GIFs" in run(["home-movies"], h)[1]
+    assert "did-i-do-that.gif (the original art)" in run(["home-movies"], h, FAM_CELEBRATE_LINKS="0")[1]
 
 
 def test_bundled_art_and_gif_timing():
@@ -111,3 +112,17 @@ def test_own_clips_in_the_local_folder_become_the_default(monkeypatch):
     assert picks == {"celery-man-1.gif", "celery-man-2.gif"}
     assert os.path.basename(celebrate.default_art("did-i-do-that")) == "did-i-do-that.gif"
     assert celebrate.own_clips("did-i-do-that") == [os.path.join(art, "local", "did-i-do-that.gif")]
+
+
+def test_default_links_and_the_offline_fallback(monkeypatch):
+    home = tempfile.mkdtemp()
+    monkeypatch.setattr(celebrate, "ART", tempfile.mkdtemp())          # no clips of your own
+    for kind, links in celebrate.LINKS.items():
+        assert links and all(u.startswith("https://") and u.endswith(".gif") for u in links)
+        assert {celebrate.source_for(kind, home, {}) for _ in range(60)} == set(links)
+        assert celebrate.source_for(kind, home, {"FAM_CELEBRATE_LINKS": "0"}) == celebrate.original_art(kind)
+    shown = []
+    monkeypatch.setattr(celebrate, "_cached", lambda url, home: None)  # offline
+    monkeypatch.setattr(celebrate, "_tk_window", lambda kind, path: shown.append(path))
+    celebrate.window("celery-man", home)
+    assert shown == [celebrate.original_art("celery-man")]

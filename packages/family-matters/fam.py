@@ -425,16 +425,21 @@ def home_movies(which: str = "", source: str = "", add: bool = False, reset: boo
     def go():
         config = celebrate.load_config(HOME)
         if not which:
-            return "\n".join(f"{k}: " + (", ".join(celebrate.sources(k, HOME)) or
-                                          f"{celebrate.source_for(k, HOME)} (the original art)")
-                             for k in celebrate.KINDS)
+            def default(k):
+                clips = celebrate.own_clips(k)
+                if clips:
+                    return ", ".join(clips) + " (your clips in celebrate/local/)"
+                if celebrate.LINKS.get(k) and celebrate.default_art(k) != celebrate.original_art(k):
+                    return f"one of {len(celebrate.LINKS[k])} public GIFs at random (the original art if offline)"
+                return f"{celebrate.original_art(k)} (the original art)"
+            return "\n".join(f"{k}: " + (", ".join(celebrate.sources(k, HOME)) or default(k)) for k in celebrate.KINDS)
         k = celebrate.kind_name(which)
         if preview and not (source or reset):
             return f"{k}: {celebrate.source_for(k, HOME)} {celebrate.show(k, HOME)}"
         if reset:
             config.pop(k, None)
             celebrate.save_config(HOME, config)
-            return f"{k} shows the original art again"
+            return f"{k} is back to the default"
         if not source:
             return f"{k}: " + (", ".join(celebrate.sources(k, HOME)) or celebrate.source_for(k, HOME))
         if celebrate.is_url(source):

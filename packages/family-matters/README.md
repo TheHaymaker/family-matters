@@ -61,11 +61,14 @@ at once. The window is a Tk window when Python has Tk, else a Chromium-family br
 browser window. It never opens where nobody could see it: CI, an SSH session, Linux with no `DISPLAY` or
 `WAYLAND_DISPLAY`, or `FAM_CELEBRATE=0` (the lab harness sets that). `FAM_CELEBRATE=1` forces it on.
 
-The bundled GIFs are original art in the project's palette. This repo is public, so clips from the show or
-the Celery Man sketch are not committed. To use clips you have, drop them into `celebrate/local/`, named after
-the window (`did-i-do-that.gif`, `celery-man-1.gif`, `celery-man-2.gif`, ...), and re-run `./install.sh`: they
-become the default, one picked at random when there are several. That folder is git-ignored. Or point at a file
-or URL directly:
+By default each window shows one of a few public GIFs (Urkel for did-i-do-that, Paul Rudd dancing for Celery
+Man), picked at random, fetched on first use and cached in `~/.family-matters/celebrate-cache`. The repo stores
+only the links (`LINKS` in `celebrate.py`), never copies. Offline, or if a link goes away, the window shows the
+original art in `celebrate/` instead; `FAM_CELEBRATE_LINKS=0` always uses the original art.
+
+Clips of your own go in `celebrate/local/`, named after the window (`did-i-do-that.gif`, `celery-man-1.gif`, ...),
+then re-run `./install.sh`: they take over from the links, one picked at random when there are several. That
+folder is git-ignored. Or point at a file or URL directly:
 
 ```bash
 fam home-movies urkel ~/Pictures/did-i-do-that.gif      # or an https URL to a .gif, downloaded once and cached
