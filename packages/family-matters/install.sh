@@ -44,8 +44,9 @@ for f in "$SRC"/*.py "$SRC/requirements.txt" "$SRC/README.md"; do
   cp "$f" "$APP/"
 done
 rm -f "$APP/ens.py"                                 # renamed to fam.py
-mkdir -p "$APP/celebrate"                           # the celebration windows' original art
+mkdir -p "$APP/celebrate/local"                     # the celebration windows' original art, and your own clips
 cp "$SRC"/celebrate/*.gif "$APP/celebrate/"
+find "$SRC/celebrate/local" -maxdepth 1 -name '*.gif' -exec cp {} "$APP/celebrate/local/" \; 2>/dev/null || true
 
 if [ ! -x "$VENV/bin/python" ]; then
   echo "-> python environment in $VENV"

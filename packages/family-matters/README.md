@@ -61,8 +61,11 @@ at once. The window is a Tk window when Python has Tk, else a Chromium-family br
 browser window. It never opens where nobody could see it: CI, an SSH session, Linux with no `DISPLAY` or
 `WAYLAND_DISPLAY`, or `FAM_CELEBRATE=0` (the lab harness sets that). `FAM_CELEBRATE=1` forces it on.
 
-The bundled GIFs are original art in the project's palette. Clips from the show or the Celery Man sketch are
-someone else's footage, so they are never shipped here; to use one you have, point at it yourself:
+The bundled GIFs are original art in the project's palette. This repo is public, so clips from the show or
+the Celery Man sketch are not committed. To use clips you have, drop them into `celebrate/local/`, named after
+the window (`did-i-do-that.gif`, `celery-man-1.gif`, `celery-man-2.gif`, ...), and re-run `./install.sh`: they
+become the default, one picked at random when there are several. That folder is git-ignored. Or point at a file
+or URL directly:
 
 ```bash
 fam home-movies urkel ~/Pictures/did-i-do-that.gif      # or an https URL to a .gif, downloaded once and cached

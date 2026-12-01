@@ -4,8 +4,9 @@ The window is a treat, never a requirement. It opens in a detached process, so t
 once, and it is skipped quietly wherever nobody could see it: CI, an SSH session, a Linux box with no
 display, or FAM_CELEBRATE=0. FAM_CELEBRATE=1 forces it on.
 
-What it shows: the GIF you chose with `fam home-movies` (a local file or an https URL), else the
-original art shipped in celebrate/. The art is ours; show footage is not, so it is never bundled.
+What it shows: the GIF you chose with `fam home-movies` (a local file or an https URL), else any GIF in
+celebrate/local/ named after the celebration (git-ignored: your own clips go there), else the original art
+in celebrate/. The repo is public, so show footage is never committed; it lives in celebrate/local/.
 
 How it opens, best first: a Tk window (animated, sized to fit, always on top); a Chromium-family
 browser in app mode (a small chromeless window); a new browser window. Only the standard library.
@@ -100,7 +101,23 @@ def source_for(kind, home, environ=None):
     e = os.environ if environ is None else environ
     env_key = "FAM_" + kind.upper().replace("-", "_") + "_GIF"
     chosen = e.get(env_key) or (random.choice(sources(kind, home)) if sources(kind, home) else "")
-    return chosen or os.path.join(ART, KINDS[kind]["art"])
+    return chosen or default_art(kind)
+
+
+def own_clips(kind):
+    """GIFs dropped into celebrate/local/ named after the celebration (celery-man-2.gif, ...). That folder
+    is git-ignored: it is where your own clips go, and they become the default without any setup."""
+    folder = os.path.join(ART, "local")
+    try:
+        return sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                      if f.lower().endswith(".gif") and f.lower().startswith(kind))
+    except OSError:
+        return []
+
+
+def default_art(kind):
+    clips = own_clips(kind)
+    return random.choice(clips) if clips else os.path.join(ART, KINDS[kind]["art"])
 
 
 def show(kind, home):
@@ -275,7 +292,7 @@ def window(kind, home):
     source = source_for(kind, home)
     local = _cached(source, home) if is_url(source) else (source if os.path.exists(source) else None)
     if local is None and not is_url(source):
-        source = local = os.path.join(ART, KINDS[kind]["art"])      # a configured file that went missing
+        source = local = default_art(kind)                          # a configured file that went missing
     try:
         if local is None:
             raise ValueError("could not download it; the browser can try")

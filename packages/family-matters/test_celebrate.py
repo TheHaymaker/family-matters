@@ -99,3 +99,15 @@ def test_bundled_art_and_gif_timing():
         delays = celebrate.gif_delays(path)
         assert len(delays) > 10 and all(d >= 20 for d in delays), k
     assert celebrate.kind_name("Urkel") == "did-i-do-that" and celebrate.kind_name("celery") == "celery-man"
+
+
+def test_own_clips_in_the_local_folder_become_the_default(monkeypatch):
+    art = tempfile.mkdtemp()
+    os.makedirs(os.path.join(art, "local"))
+    for name in ("celery-man-1.gif", "celery-man-2.gif", "did-i-do-that.gif", "notes.txt"):
+        open(os.path.join(art, "local", name), "wb").close()
+    monkeypatch.setattr(celebrate, "ART", art)
+    picks = {os.path.basename(celebrate.source_for("celery-man", tempfile.mkdtemp(), {})) for _ in range(40)}
+    assert picks == {"celery-man-1.gif", "celery-man-2.gif"}
+    assert os.path.basename(celebrate.default_art("did-i-do-that")) == "did-i-do-that.gif"
+    assert celebrate.own_clips("did-i-do-that") == [os.path.join(art, "local", "did-i-do-that.gif")]
