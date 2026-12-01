@@ -151,6 +151,7 @@ class Run:
         e.update({"FAM_HOME": self.home, "FAM_PROJECT": project,
                   "FAM_PARENTS": ",".join(family_spec().get(project, {}).get("parents", [])),
                   "PATH": self.bin + os.pathsep + e.get("PATH", "")})
+        e["FAM_CELEBRATE"] = "0"                             # headless sessions: no did-i-do-that windows
         e.update(self.meta.get("env", {}))
         e.update(extra or {})
         for k in [k for k in e if k.startswith("FAM_")]:     # old code reads only ENSEMBLE_*; new code prefers FAM_*

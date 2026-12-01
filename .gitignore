@@ -3,3 +3,7 @@ runs/
 .lab/
 __pycache__/
 *.pyc
+
+# your own celebration clips (show footage stays out of this public repo)
+packages/family-matters/celebrate/local/*
+!packages/family-matters/celebrate/local/README.md

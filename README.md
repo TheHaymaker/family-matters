@@ -11,6 +11,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#why-family-matters">Why</a> ·
+  <a href="#did-i-do-that-and-celery-man">Did I do that?</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-the-lab-found">Results</a> ·
   <a href="#how-it-compares">Compared with others</a>
@@ -46,9 +47,47 @@ memory: 2 active, 0 repressed, 0 blessings-and-curses
 - **It knows when you changed your mind.** An overturned decision is marked replaced and never briefed, recalled or handed down again, so the old rule doesn't sneak back.
 - **Projects have families.** A new project born from `recipe-core` starts out hearing its parent's conventions. In the latest check, child projects followed them **12/12**, against **0/12** with no memory.
 - **It sleeps on it.** Cheap nights ($0.17 for a routine one) pair new memories with old ones and catch contradictions; full nights check doubtful memories against the actual code.
-- **Nothing to run.** Plain files in `~/.family-matters`, no API key, no server, no vector database. A CLI, two skills and a SessionStart hook.
+- **It owns its mistakes.** `/did-i-do-that` fixes a stale, wrong or missing memory in one command, and a window celebrates when a memory saves the day. Inherited wisdom that works gets Celery Man. ([see it](#did-i-do-that-and-celery-man))
+- **Nothing to run.** Plain files in `~/.family-matters`, no API key, no server, no vector database. A CLI, a few skills and a SessionStart hook.
 
 **What it won't do:** make Claude better at the work itself (task checks were the same with and without memory), or help where the code already shows the answer. It carries what the repo doesn't hold. That costs about 8% more per session.
+
+## Did I do that? (and Celery Man)
+
+<p align="center">
+  <img src="assets/screenshots/did-i-do-that-window.png" alt="The Did I do that? window" height="190">
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/celery-man-cascade.png" alt="Twenty Celery Man windows cascading after 'computer, load up Celery Man'" height="190">
+</p>
+
+Memory slips happen. Family Matters owns them, fixes them in one command, and makes a little noise about it.
+
+**`/did-i-do-that`** fixes the memory at fault and logs the moment:
+
+| what happened | what it does |
+|---|---|
+| a memory **caught a mistake**, Claude's or yours | cites it, so it gets stronger, and **the window opens** |
+| a memory was **outdated** | the correction replaces it, so the old rule is never briefed or handed down again |
+| a memory was **wrong** | replaces it, or forgets it (restorable) |
+| something was **missing** | saves the memory that should have been there |
+
+Claude runs it on its own when it spots one of these. The "Did I do that?" window opens when a memory catches
+a mistake, and every time **you** type `/did-i-do-that`; the other fixes Claude makes on its own are quiet.
+
+```console
+> wait, don't raise ValueError here
+  fam did-i-do-that "a memory stopped a ValueError" --memory-id m00007
+  Did I do that? (caught, moment #3 for this project) m00007 now intermediate 0.91 (a window just opened)
+```
+
+**Give me Celery Man.** When Claude relies on something a related project handed down (it cites an inherited
+memory and the work goes through), Celery Man dances in a small window. `/celery-man` brings him on demand.
+And if you type **"computer, load up Celery Man"**, the computer obliges: twenty windows cascade across the
+screen, and Claude answers in character.
+
+Each window plays one of a few public GIFs at random, fetched on first use and cached; the repo stores only
+the links. The screenshots show the title card a window falls back to when it can't fetch one. Put your own clips in `packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never
+open in CI, SSH or headless sessions, or with `FAM_CELEBRATE=0`. [Details](packages/family-matters/README.md#celebration-windows).
 
 ## Install
 
