@@ -11,6 +11,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#why-family-matters">Why</a> ·
+  <a href="#did-i-do-that-and-celery-man">Did I do that?</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-the-lab-found">Results</a> ·
   <a href="#how-it-compares">Compared with others</a>
@@ -46,9 +47,45 @@ memory: 2 active, 0 repressed, 0 blessings-and-curses
 - **It knows when you changed your mind.** An overturned decision is marked replaced and never briefed, recalled or handed down again, so the old rule doesn't sneak back.
 - **Projects have families.** A new project born from `recipe-core` starts out hearing its parent's conventions. In the latest check, child projects followed them **12/12**, against **0/12** with no memory.
 - **It sleeps on it.** Cheap nights ($0.17 for a routine one) pair new memories with old ones and catch contradictions; full nights check doubtful memories against the actual code.
+- **It owns its mistakes.** `/did-i-do-that` fixes a stale, wrong or missing memory in one command, and a window celebrates when a memory saves the day. Inherited wisdom that works gets Celery Man. ([see it](#did-i-do-that-and-celery-man))
 - **Nothing to run.** Plain files in `~/.family-matters`, no API key, no server, no vector database. A CLI, a few skills and a SessionStart hook.
 
 **What it won't do:** make Claude better at the work itself (task checks were the same with and without memory), or help where the code already shows the answer. It carries what the repo doesn't hold. That costs about 8% more per session.
+
+## Did I do that? (and Celery Man)
+
+<p align="center">
+  <img src="packages/family-matters/celebrate/did-i-do-that.gif" alt="Did I do that? celebration window" height="180">
+  &nbsp;&nbsp;
+  <img src="packages/family-matters/celebrate/celery-man.gif" alt="Celery Man window" height="180">
+</p>
+
+Memory slips happen. Family Matters owns them, fixes them in one command, and makes a little noise about it.
+
+**`/did-i-do-that`** fixes the memory at fault and logs the moment:
+
+| what happened | what it does |
+|---|---|
+| a memory **caught a mistake**, Claude's or yours | cites it, so it gets stronger, and **the window opens** |
+| a memory was **outdated** | the correction replaces it, so the old rule is never briefed or handed down again |
+| a memory was **wrong** | replaces it, or forgets it (restorable) |
+| something was **missing** | saves the memory that should have been there |
+
+Claude runs it on its own when it spots one of these. The "Did I do that?" window opens when a memory catches
+a mistake, and every time **you** type `/did-i-do-that`; the other fixes Claude makes on its own are quiet.
+
+```console
+> wait, don't raise ValueError here
+  fam did-i-do-that "a memory stopped a ValueError" --memory-id m00007
+  Did I do that? (caught, moment #3 for this project) m00007 now intermediate 0.91 (a window just opened)
+```
+
+**Give me Celery Man.** When Claude relies on something a related project handed down (it cites an inherited
+memory and the work goes through), Celery Man dances in a small window. `/celery-man` brings him on demand.
+
+Each window picks one of a few public GIFs at random (the shots above are the original art it falls back to
+offline). Put your own clips in `packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never
+open in CI, SSH or headless sessions, or with `FAM_CELEBRATE=0`. [Details](packages/family-matters/README.md#celebration-windows).
 
 ## Install
 
@@ -63,20 +100,6 @@ cd family-matters/packages/family-matters
 You get the `fam` command, the `family-matters` and `thats-not-how-i-remember-it` skills, and a SessionStart hook that runs the briefing. Your `~/.claude/settings.json` is backed up and merged. Then just work: Claude uses the skills on its own. From a terminal, try `fam gossip`, `fam bring-up "..."`, `fam tree` and `fam help`.
 
 The [package README](packages/family-matters/README.md) has every command and what the family calls things.
-
-## Did I do that?
-
-When a memory turns out stale, wrong or missing, or a memory catches a mistake just in time, Claude runs
-`/did-i-do-that`. One command fixes the memory (replaces it, forgets it, saves the missing one, or cites the
-one that saved the day) and logs the moment. A small window celebrates when a memory catches a mistake, or
-whenever you type `/did-i-do-that` yourself. Celery Man dances when Claude relies on something a related project
-handed down, and `/celery-man` brings him on demand. Both stay quiet in headless and SSH sessions, and the GIFs are yours to choose (`fam home-movies`).
-
-```console
-> no, we show fractions now, not decimals
-  fam did-i-do-that "printed 0.33 cups" --memory-id m00004 --correction "Quantities show as fractions (1/3 cup): changed in November"
-  Did I do that? (outdated, moment #3 for this project) stored m00019, replacing m00004
-```
 
 ## How it works
 
