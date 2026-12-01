@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(HERE, "celebrate")
 
 KINDS = {
-    "did-i-do-that": {"title": "Did I do that?", "art": "did-i-do-that.gif", "box": (360, 300), "close_after": 8},
+    "did-i-do-that": {"title": "Did I do that?", "art": "did-i-do-that.gif", "box": (420, 420), "close_after": 8},
     "celery-man": {"title": "Celery Man", "art": "celery-man.gif", "box": (200, 200), "close_after": 0},
 }
 NICKNAMES = {"urkel": "did-i-do-that", "did_i_do_that": "did-i-do-that", "celery": "celery-man",
