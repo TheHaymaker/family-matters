@@ -39,7 +39,8 @@ def test_the_four_kinds_fix_memory_and_are_logged():
     run(["never-forget", "The API key lives in the repo"], h)
     code, out = run(["did-i-do-that", "printed 0.33 cups", "--memory-id", "m00001",
                      "--correction", "Quantities show as fractions"], h)
-    assert code == 0 and "(outdated, moment #1" in out and "replacing m00001" in out and "no window" in out, out
+    assert code == 0 and "(outdated, moment #1" in out and "replacing m00001" in out, out
+    assert "it opens when a memory catches a mistake, or with --celebrate" in out, out
     code, out = run(["did-i-do-that", "a memory stopped a ValueError", "--memory-id", "m00002"], h)
     assert code == 0 and "(caught, moment #2" in out, out
     code, out = run(["did-i-do-that", "that was never true", "--kind", "wrong", "--memory-id", "m00003"], h)
@@ -126,3 +127,29 @@ def test_default_links_and_the_offline_fallback(monkeypatch):
     monkeypatch.setattr(celebrate, "_tk_window", lambda kind, path: shown.append(path))
     celebrate.window("celery-man", home)
     assert shown == [celebrate.original_art("celery-man")]
+
+
+def test_which_moments_open_a_window():
+    h = tempfile.mkdtemp()
+    run(["never-forget", "Quantities show as decimals"], h)
+    run(["never-forget", "Errors raise RecipeError"], h)
+    out = run(["did-i-do-that", "x", "--memory-id", "m00002"], h)[1]                 # caught: tries to celebrate
+    assert "(no window: no display)" in out, out
+    out = run(["did-i-do-that", "x", "--memory-id", "m00001", "--correction", "Fractions", "--celebrate"], h)[1]
+    assert "(no window: no display)" in out, out
+    out = run(["did-i-do-that", "x", "--correction", "Celsius ovens", "--celebrate", "--no-window"], h)[1]
+    assert "(no window: --no-window)" in out, out
+
+
+def test_citing_an_inherited_memory_brings_on_celery_man():
+    h = tempfile.mkdtemp()
+    run(["never-forget", "Our own rule"], h)
+    env = dict(os.environ, FAM_HOME=h, FAM_PROJECT="proj", PYTHONWARNINGS="ignore", **HEADLESS)
+    subprocess.run([sys.executable, "-c", "import fam; fam.player().memory.remember('Show grams as whole numbers', "
+                    "0.5, source='family:s0001')"], cwd=HERE, env=env, check=True, capture_output=True)
+    plain = run(["told-you-so", "m00001"], h)[1]
+    assert "Celery Man" not in plain, plain
+    out = run(["batch", '[{"op":"cite","memory_id":"m00002"},{"op":"cite","memory_id":"m00002"}]'], h)[1]
+    results = [r["result"] for r in json.loads(out)["results"]]
+    assert "give me Celery Man. (no window: no display)" in results[0], results
+    assert "(already dancing)" in results[1], results                                 # one window per command

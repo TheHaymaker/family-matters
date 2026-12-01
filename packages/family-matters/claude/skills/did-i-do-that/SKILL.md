@@ -1,14 +1,17 @@
 ---
 name: did-i-do-that
-description: Own a Family Matters memory slip and fix it. Use when a remembered rule turned out outdated or wrong, when something should have been remembered and wasn't, or when a memory just caught a mistake (yours or the user's). Fixes the memory with `fam did-i-do-that`, which also opens a small celebration window.
+description: Own a Family Matters memory slip and fix it. Use when a remembered rule turned out outdated or wrong, when something should have been remembered and wasn't, or when a memory just caught a mistake (yours or the user's). Fixes the memory with `fam did-i-do-that`; a small celebration window opens when a memory caught a mistake, or when the user typed /did-i-do-that.
 allowed-tools: Bash(fam *)
 ---
 
 # Did I do that?
 
 Something about this project's memory just went wrong, or right at the last second. Own it, fix the
-memory so the next session gets it right, and celebrate (the command opens a small window; it stays
-quiet where there is no screen to show it on).
+memory so the next session gets it right, and celebrate.
+
+**When the window opens:** the command opens it on its own when a memory caught a mistake (`caught`). If the
+user typed `/did-i-do-that` themselves, add `--celebrate` so it opens for any kind. When you are fixing an
+outdated, wrong or missing memory on your own initiative, leave `--celebrate` out: the fix happens quietly.
 
 ## 1. Work out what happened
 
@@ -39,11 +42,12 @@ fam did-i-do-that "the memory stopped a ValueError" --kind caught --memory-id m0
 fam did-i-do-that "nobody wrote down the oven is Celsius" --kind missing --correction "Oven temperatures are Celsius"
 ```
 
-Add `--no-window` if the user asked for no celebrations. The output names the new memory and the moment's number.
+Add `--celebrate` when the user typed `/did-i-do-that`, and `--no-window` if they asked for no celebrations. The output names the new memory and the moment's number.
 
 ## 3. Tell the user
 
 One or two lines: what the memory said, what it says now (or which memory saved the day), and the new id.
 A short "Did I do that?" is welcome; the window already did the rest.
 
-Related: `fam celery-man` (or /celery-man) only opens a window. `fam home-movies` picks which GIF each window shows.
+Related: citing an inherited memory (`fam told-you-so` on something a relative handed down) brings on Celery
+Man by itself. `fam celery-man` (or /celery-man) only opens a window. `fam home-movies` picks which GIF each window shows.

@@ -50,8 +50,8 @@ Storage and the engine docs below keep the engine's words, so nothing on disk ch
 | `fam midlife-crisis "v2 rewrite"` | declare a milestone now | declare-milestone |
 | `fam adopt other-project` | approve proposed kinship | approve-kin |
 | `fam tree` / `fam identity-crisis` | draw the family / where this project lives | family-tree / whoami |
-| `fam did-i-do-that "..." --memory-id m00003 --correction "..."` (or `/did-i-do-that`, `fam correct`) | own a memory slip and fix it in one call: `outdated` (replace), `wrong` (replace or forget), `missing` (save), `caught` (a memory stopped a mistake: cite it). Logged per project, then a small celebration window opens | remember --replaces / forget / use-memory |
-| `fam celery-man` (or `/celery-man`) | give me Celery Man: a small window (about 200 wide) with a GIF, nothing else | |
+| `fam did-i-do-that "..." --memory-id m00003 --correction "..."` (or `/did-i-do-that`, `fam correct`) | own a memory slip and fix it in one call: `outdated` (replace), `wrong` (replace or forget), `missing` (save), `caught` (a memory stopped a mistake: cite it). Logged per project. The celebration window opens for `caught`, or for any kind with `--celebrate` (what `/did-i-do-that` typed by the user passes) | remember --replaces / forget / use-memory |
+| `fam celery-man` (or `/celery-man`) | also opens by itself when Claude cites an inherited memory (`told-you-so` on advice or baggage from a relative) and it worked. Give me Celery Man: a small window (about 200 wide) with a GIF, nothing else | |
 | `fam home-movies urkel PATH_OR_URL` | pick the GIF a window shows (`--reset` for the original art, `--preview` to see it) | |
 
 ### Celebration windows

@@ -303,8 +303,29 @@ def bring_up(cue: str, strength: float = 0.5, agent: str = "conductor") -> str:
 
 @tool
 def told_you_so(memory_id: str, agent: str = "conductor") -> str:
-    """Told you so: say you relied on a memory. It strengthens, and ideas get confirmed this way (was use-memory)."""
-    return _safe(lambda: player(agent).use_memory(memory_id))
+    """Told you so: say you relied on a memory. It strengthens, and ideas get confirmed this way (was use-memory).
+    Relying on something a relative handed down (an inherited memory) brings on Celery Man."""
+    def go():
+        p = player(agent)
+        out = p.use_memory(memory_id)
+        if not out.startswith(("error:", "no ")) and "was replaced by" not in out:
+            if p.memory.inspect(memory_id).get("origin") == "inherited":
+                out += " Inherited, and it worked: give me Celery Man. " + _celery_once()
+        return out
+    return _safe(go)
+
+
+_CELERY_SHOWN = False
+
+
+def _celery_once():
+    """One Celery Man window per command, however many inherited memories one batch cites."""
+    global _CELERY_SHOWN
+    if _CELERY_SHOWN:
+        return "(already dancing)"
+    _CELERY_SHOWN = True
+    import celebrate
+    return celebrate.show("celery-man", HOME)
 
 
 @tool
@@ -356,15 +377,17 @@ MOMENTS = ("outdated", "wrong", "missing", "caught")
 
 @tool
 def did_i_do_that(what: str, kind: str = "", memory_id: str = "", correction: str = "",
-                  importance: float = 0.7, no_window: bool = False, agent: str = "conductor") -> str:
+                  importance: float = 0.7, celebrate: bool = False, no_window: bool = False,
+                  agent: str = "conductor") -> str:
     """Did I do that? Own a memory slip, fix it in one call, and celebrate (a little window opens).
     what: one line on what happened. kind (worked out from the other options when left out):
       outdated  memory_id + correction: the correction replaces the stale memory
       wrong     memory_id, + correction to replace it, or none to forget it (archived, restorable)
       missing   correction: saved as the memory that should have been there
       caught    memory_id: a memory stopped a mistake; it is cited (told-you-so) and gets stronger
-    Each moment is kept in the project's did-i-do-that log. --no-window skips the celebration;
-    windows never open where nobody could see them (CI, SSH, no display, FAM_CELEBRATE=0)."""
+    Each moment is kept in the project's did-i-do-that log. The celebration window opens for caught, or for any
+    kind with --celebrate (the /did-i-do-that skill passes it when the user typed the command); --no-window
+    skips it. Windows never open where nobody could see them (CI, SSH, no display, FAM_CELEBRATE=0)."""
     def go():
         k = (kind or "").strip().lower()
         if not k:
@@ -399,8 +422,13 @@ def did_i_do_that(what: str, kind: str = "", memory_id: str = "", correction: st
                                 "memory_id": memory_id, "new_id": new_id}) + "\n")
         with open(log) as f:
             n = sum(1 for line in f if line.strip())
-        import celebrate
-        party = "(no window: --no-window)" if no_window else celebrate.show("did-i-do-that", HOME)
+        import celebrate as party_supplies
+        if no_window:
+            party = "(no window: --no-window)"
+        elif k == "caught" or celebrate:
+            party = party_supplies.show("did-i-do-that", HOME)
+        else:
+            party = "(no window: it opens when a memory catches a mistake, or with --celebrate)"
         return f"Did I do that? ({k}, moment #{n} for this project) {fixed} {party}"
     return _safe(go)
 

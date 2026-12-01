@@ -68,13 +68,14 @@ The [package README](packages/family-matters/README.md) has every command and wh
 
 When a memory turns out stale, wrong or missing, or a memory catches a mistake just in time, Claude runs
 `/did-i-do-that`. One command fixes the memory (replaces it, forgets it, saves the missing one, or cites the
-one that saved the day), logs the moment, and opens a small window to celebrate. `/celery-man` just opens a
-window. Both stay quiet in headless and SSH sessions, and the GIFs are yours to choose (`fam home-movies`).
+one that saved the day) and logs the moment. A small window celebrates when a memory catches a mistake, or
+whenever you type `/did-i-do-that` yourself. Celery Man dances when Claude relies on something a related project
+handed down, and `/celery-man` brings him on demand. Both stay quiet in headless and SSH sessions, and the GIFs are yours to choose (`fam home-movies`).
 
 ```console
 > no, we show fractions now, not decimals
   fam did-i-do-that "printed 0.33 cups" --memory-id m00004 --correction "Quantities show as fractions (1/3 cup): changed in November"
-  Did I do that? (outdated, moment #3 for this project) stored m00019, replacing m00004 (a window just opened)
+  Did I do that? (outdated, moment #3 for this project) stored m00019, replacing m00004
 ```
 
 ## How it works
