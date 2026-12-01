@@ -2,6 +2,7 @@
 Run: python3 -m pytest test_celebrate.py"""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,11 @@ def test_celery_man_and_home_movies():
     assert run(["home-movies", "celery-man", "https://example.com/x.gif"], h)[0] == 0
     listing = run(["home-movies"], h)[1]
     assert f"did-i-do-that: {gif}" in listing and "celery-man: https://example.com/x.gif" in listing
+    other = os.path.join(art, "other.gif")
+    shutil.copy(gif, other)
+    assert "one of 2 at random" in run(["home-movies", "urkel", other, "--add"], h)[1]
+    assert f"did-i-do-that: {gif}, {other}" in run(["home-movies"], h)[1]
+    assert {celebrate.source_for("did-i-do-that", h, {}) for _ in range(40)} == {gif, other}
     run(["home-movies", "urkel", "--reset"], h)
     assert "did-i-do-that.gif (the original art)" in run(["home-movies"], h)[1]
 

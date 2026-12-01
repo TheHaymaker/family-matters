@@ -414,17 +414,20 @@ def celery_man() -> str:
 
 
 @tool
-def home_movies(which: str = "", source: str = "", reset: bool = False, preview: bool = False) -> str:
+def home_movies(which: str = "", source: str = "", add: bool = False, reset: bool = False,
+                preview: bool = False) -> str:
     """Home movies: choose the GIF a celebration shows. which is did-i-do-that (or urkel) or celery-man;
-    source is a local .gif path or an https URL to a GIF (downloaded once, then cached). --reset goes back to
+    source is a local .gif path or an https URL to a GIF (downloaded once, then cached). --add keeps the
+    ones already chosen and adds this one: each window then picks one at random. --reset goes back to
     the bundled original art; --preview opens the window. With no arguments, lists what each shows now."""
     import celebrate
 
     def go():
         config = celebrate.load_config(HOME)
         if not which:
-            return "\n".join(f"{k}: {celebrate.source_for(k, HOME)}"
-                             + ("" if config.get(k) else " (the original art)") for k in celebrate.KINDS)
+            return "\n".join(f"{k}: " + (", ".join(celebrate.sources(k, HOME)) or
+                                          f"{celebrate.source_for(k, HOME)} (the original art)")
+                             for k in celebrate.KINDS)
         k = celebrate.kind_name(which)
         if preview and not (source or reset):
             return f"{k}: {celebrate.source_for(k, HOME)} {celebrate.show(k, HOME)}"
@@ -433,7 +436,7 @@ def home_movies(which: str = "", source: str = "", reset: bool = False, preview:
             celebrate.save_config(HOME, config)
             return f"{k} shows the original art again"
         if not source:
-            return f"{k}: {celebrate.source_for(k, HOME)}"
+            return f"{k}: " + (", ".join(celebrate.sources(k, HOME)) or celebrate.source_for(k, HOME))
         if celebrate.is_url(source):
             if not source.startswith("https://"):
                 raise ValueError("use an https URL")
@@ -445,9 +448,11 @@ def home_movies(which: str = "", source: str = "", reset: bool = False, preview:
             with open(chosen, "rb") as f:
                 if not f.read(4).startswith(b"GIF8"):
                     raise ValueError(f"{chosen} is not a GIF")
-        config[k] = chosen
+        kept = [c for c in celebrate.sources(k, HOME) if c != chosen] if add else []
+        config[k] = kept + [chosen] if kept else chosen
         celebrate.save_config(HOME, config)
-        return f"{k} now shows {chosen}" + (f" {celebrate.show(k, HOME)}" if preview else
+        shown = f"one of {len(kept) + 1} at random" if kept else chosen
+        return f"{k} now shows {shown}" + (f" {celebrate.show(k, HOME)}" if preview else
                                             f". See it: fam home-movies {k} --preview")
     return _safe(go)
 

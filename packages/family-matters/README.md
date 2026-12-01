@@ -51,7 +51,7 @@ Storage and the engine docs below keep the engine's words, so nothing on disk ch
 | `fam adopt other-project` | approve proposed kinship | approve-kin |
 | `fam tree` / `fam identity-crisis` | draw the family / where this project lives | family-tree / whoami |
 | `fam did-i-do-that "..." --memory-id m00003 --correction "..."` (or `/did-i-do-that`, `fam correct`) | own a memory slip and fix it in one call: `outdated` (replace), `wrong` (replace or forget), `missing` (save), `caught` (a memory stopped a mistake: cite it). Logged per project, then a small celebration window opens | remember --replaces / forget / use-memory |
-| `fam celery-man` (or `/celery-man`) | give me Celery Man: a 200 by 200 window with a GIF, nothing else | |
+| `fam celery-man` (or `/celery-man`) | give me Celery Man: a small window (about 200 wide) with a GIF, nothing else | |
 | `fam home-movies urkel PATH_OR_URL` | pick the GIF a window shows (`--reset` for the original art, `--preview` to see it) | |
 
 ### Celebration windows
@@ -67,6 +67,7 @@ someone else's footage, so they are never shipped here; to use one you have, poi
 ```bash
 fam home-movies urkel ~/Pictures/did-i-do-that.gif      # or an https URL to a .gif, downloaded once and cached
 fam home-movies celery-man https://example.com/celery.gif --preview
+fam home-movies celery-man ~/Pictures/celery-2.gif --add  # several: each window picks one at random
 fam home-movies                                          # what each window shows now
 ```
 

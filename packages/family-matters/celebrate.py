@@ -17,6 +17,7 @@ import html
 import json
 import os
 import pathlib
+import random
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ ART = os.path.join(HERE, "celebrate")
 
 KINDS = {
     "did-i-do-that": {"title": "Did I do that?", "art": "did-i-do-that.gif", "box": (420, 420), "close_after": 8},
-    "celery-man": {"title": "Celery Man", "art": "celery-man.gif", "box": (200, 200), "close_after": 0},
+    "celery-man": {"title": "Celery Man", "art": "celery-man.gif", "box": (240, 360), "close_after": 0},
 }
 NICKNAMES = {"urkel": "did-i-do-that", "did_i_do_that": "did-i-do-that", "celery": "celery-man",
              "celery_man": "celery-man"}
@@ -87,11 +88,18 @@ def is_url(source):
     return source.startswith(("https://", "http://"))
 
 
+def sources(kind, home):
+    """The GIFs chosen with `fam home-movies` for a celebration (one or several)."""
+    chosen = load_config(home).get(kind) or []
+    return [chosen] if isinstance(chosen, str) else [c for c in chosen if isinstance(c, str)]
+
+
 def source_for(kind, home, environ=None):
-    """The GIF to show: FAM_<KIND>_GIF, then `fam home-movies`, then our own art."""
+    """The GIF to show: FAM_<KIND>_GIF, then `fam home-movies` (one at random when there are several),
+    then our own art."""
     e = os.environ if environ is None else environ
     env_key = "FAM_" + kind.upper().replace("-", "_") + "_GIF"
-    chosen = e.get(env_key) or load_config(home).get(kind) or ""
+    chosen = e.get(env_key) or (random.choice(sources(kind, home)) if sources(kind, home) else "")
     return chosen or os.path.join(ART, KINDS[kind]["art"])
 
 
