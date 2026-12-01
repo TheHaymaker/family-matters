@@ -55,9 +55,9 @@ memory: 2 active, 0 repressed, 0 blessings-and-curses
 ## Did I do that? (and Celery Man)
 
 <p align="center">
-  <img src="packages/family-matters/celebrate/did-i-do-that.gif" alt="Did I do that? celebration window" height="180">
+  <img src="assets/screenshots/did-i-do-that-window.png" alt="The Did I do that? window" height="190">
   &nbsp;&nbsp;
-  <img src="packages/family-matters/celebrate/celery-man.gif" alt="Celery Man window" height="180">
+  <img src="assets/screenshots/celery-man-cascade.png" alt="Twenty Celery Man windows cascading after 'computer, load up Celery Man'" height="190">
 </p>
 
 Memory slips happen. Family Matters owns them, fixes them in one command, and makes a little noise about it.
@@ -82,9 +82,11 @@ a mistake, and every time **you** type `/did-i-do-that`; the other fixes Claude 
 
 **Give me Celery Man.** When Claude relies on something a related project handed down (it cites an inherited
 memory and the work goes through), Celery Man dances in a small window. `/celery-man` brings him on demand.
+And if you type **"computer, load up Celery Man"**, the computer obliges: twenty windows cascade across the
+screen, and Claude answers in character.
 
-Each window picks one of a few public GIFs at random (the shots above are the original art it falls back to
-offline). Put your own clips in `packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never
+Each window plays one of a few public GIFs at random, fetched on first use and cached; the repo stores only
+the links. The screenshots show the title card a window falls back to when it can't fetch one. Put your own clips in `packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never
 open in CI, SSH or headless sessions, or with `FAM_CELEBRATE=0`. [Details](packages/family-matters/README.md#celebration-windows).
 
 ## Install

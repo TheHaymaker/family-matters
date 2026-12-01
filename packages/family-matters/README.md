@@ -51,20 +51,22 @@ Storage and the engine docs below keep the engine's words, so nothing on disk ch
 | `fam adopt other-project` | approve proposed kinship | approve-kin |
 | `fam tree` / `fam identity-crisis` | draw the family / where this project lives | family-tree / whoami |
 | `fam did-i-do-that "..." --memory-id m00003 --correction "..."` (or `/did-i-do-that`, `fam correct`) | own a memory slip and fix it in one call: `outdated` (replace), `wrong` (replace or forget), `missing` (save), `caught` (a memory stopped a mistake: cite it). Logged per project. The celebration window opens for `caught`, or for any kind with `--celebrate` (what `/did-i-do-that` typed by the user passes) | remember --replaces / forget / use-memory |
-| `fam celery-man` (or `/celery-man`) | also opens by itself when Claude cites an inherited memory (`told-you-so` on advice or baggage from a relative) and it worked. Give me Celery Man: a small window (about 200 wide) with a GIF, nothing else | |
-| `fam home-movies urkel PATH_OR_URL` | pick the GIF a window shows (`--reset` for the original art, `--preview` to see it) | |
+| "computer, load up Celery Man" (in any prompt, with `./install.sh --hook`) | a cascade of 20 Celery Man windows, each a step down and right of the last; Claude answers in character | |
+| `fam celery-man [--count 20]` (or `/celery-man`) | also opens by itself when Claude cites an inherited memory (`told-you-so` on advice or baggage from a relative) and it worked. Give me Celery Man: a small window (about 200 wide) with a GIF, nothing else | |
+| `fam home-movies urkel PATH_OR_URL` | pick the GIF a window shows (`--reset` for the default public GIFs, `--preview` to see it) | |
 
 ### Celebration windows
 
-`fam did-i-do-that` and `fam celery-man` open a small window in a detached process, so the command returns
+`fam did-i-do-that` and `fam celery-man` (and the "computer, load up Celery Man" prompt hook, which runs
+`celebrate.py --prompt` with only the standard library, so it adds nothing noticeable to a prompt) open a small window in a detached process, so the command returns
 at once. The window is a Tk window when Python has Tk, else a Chromium-family browser in app mode, else a new
 browser window. It never opens where nobody could see it: CI, an SSH session, Linux with no `DISPLAY` or
 `WAYLAND_DISPLAY`, or `FAM_CELEBRATE=0` (the lab harness sets that). `FAM_CELEBRATE=1` forces it on.
 
 By default each window shows one of a few public GIFs (Urkel for did-i-do-that, Paul Rudd dancing for Celery
 Man), picked at random, fetched on first use and cached in `~/.family-matters/celebrate-cache`. The repo stores
-only the links (`LINKS` in `celebrate.py`), never copies. Offline, or if a link goes away, the window shows the
-original art in `celebrate/` instead; `FAM_CELEBRATE_LINKS=0` always uses the original art.
+only the links (`LINKS` in `celebrate.py`), never copies. Offline, or if a link goes away, the window shows a plain title card
+instead; `FAM_CELEBRATE_LINKS=0` turns the links off.
 
 Clips of your own go in `celebrate/local/`, named after the window (`did-i-do-that.gif`, `celery-man-1.gif`, ...),
 then re-run `./install.sh`: they take over from the links, one picked at random when there are several. That
@@ -120,7 +122,7 @@ bins 80-457   PARTS   one OFDM band per agent (QPSK, zlib, CRC32), 953 compresse
 | `dreams.py`, `poets.py`, `explorers.py`, `test_sleep.py`, `test_lessons.py`, `test_poems.py`, `test_excursions.py` | dream judges, poets, explorers and their tests |
 | `family.py`, `family_view.py`, `test_family.py`, `test_generations.py` | families of projects: traits, marks (generational trauma), sayings (advice), heirlooms (baggage), reunions, coming of age, kinship |
 | `fam.py`, `install.sh`, `claude/skills/*`, `test_claude_code.py` | Claude Code: the `fam` command and MCP mode, installer, skills, tests |
-| `celebrate.py`, `celebrate/*.gif`, `test_celebrate.py` | the did-i-do-that and Celery Man windows (standard library only) and their original art |
+| `celebrate.py`, `celebrate/local/`, `test_celebrate.py` | the did-i-do-that and Celery Man windows and the "load up Celery Man" prompt hook (standard library only); your own clips |
 | `compare.py` | runs the benchmark on both backends and draws `head_to_head.png` |
 
 ## Use with Google ADK

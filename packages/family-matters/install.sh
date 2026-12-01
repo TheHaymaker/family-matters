@@ -2,7 +2,8 @@
 # Install Family Matters for Claude Code.
 #   ./install.sh            the `fam` command and the skills (family-matters, did-i-do-that, celery-man, and the night:
 #                           thats-not-how-i-remember-it plus seven alias skills named after other family sayings)
-#   ./install.sh --hook     also: family gossip (`fam --listen`) at the start of every Claude Code session
+#   ./install.sh --hook     also: family gossip (`fam --listen`) at the start of every Claude Code session, and a
+#                           prompt hook: "computer, load up Celery Man" opens a cascade of Celery Man windows
 #   ./install.sh --mcp      also: register `fam mcp` as an MCP server (user scope)
 # Re-run any time to update. Nothing outside ~/.family-matters, ~/.local/bin/{fam,ens} and ~/.claude is touched.
 #
@@ -44,8 +45,8 @@ for f in "$SRC"/*.py "$SRC/requirements.txt" "$SRC/README.md"; do
   cp "$f" "$APP/"
 done
 rm -f "$APP/ens.py"                                 # renamed to fam.py
-mkdir -p "$APP/celebrate/local"                     # the celebration windows' original art, and your own clips
-cp "$SRC"/celebrate/*.gif "$APP/celebrate/"
+mkdir -p "$APP/celebrate/local"                     # your own celebration clips, if any
+rm -f "$APP"/celebrate/did-i-do-that.gif "$APP"/celebrate/celery-man.gif   # drawn art from an earlier version
 find "$SRC/celebrate/local" -maxdepth 1 -name '*.gif' -exec cp {} "$APP/celebrate/local/" \; 2>/dev/null || true
 
 if [ ! -x "$VENV/bin/python" ]; then
@@ -87,10 +88,11 @@ done
 
 if [ "$want_hook" = 1 ]; then
   echo "-> SessionStart hook in ~/.claude/settings.json (backup kept)"
-  "$VENV/bin/python" - "$BIN/fam" "$BIN/ens" <<'EOF'
+  "$VENV/bin/python" - "$BIN/fam" "$BIN/ens" "$VENV/bin/python" "$APP/celebrate.py" "$HOME_DIR" <<'EOF'
 import json, os, shutil, sys
 path = os.path.expanduser("~/.claude/settings.json")
 cmd, old = f"{sys.argv[1]} --listen", f"{sys.argv[2]} --listen"
+prompt_cmd = f'"{sys.argv[3]}" "{sys.argv[4]}" --prompt --home "{sys.argv[5]}"'
 data = {}
 if os.path.exists(path):
     shutil.copy(path, path + ".bak-family-matters")
@@ -114,6 +116,11 @@ for g in groups:                                   # and keep exactly one
 groups[:] = [g for g in groups if g.get("hooks")]
 if not seen:
     groups.append({"hooks": [{"type": "command", "command": cmd}]})
+prompts = data["hooks"].setdefault("UserPromptSubmit", [])   # "computer, load up Celery Man"
+for g in prompts:
+    g["hooks"] = [h for h in g.get("hooks", []) if not ("celebrate.py" in h.get("command", "") and "--prompt" in h.get("command", ""))]
+prompts[:] = [g for g in prompts if g.get("hooks")]
+prompts.append({"hooks": [{"type": "command", "command": prompt_cmd, "timeout": 5}]})
 with open(path, "w") as f:
     json.dump(data, f, indent=2)
 EOF

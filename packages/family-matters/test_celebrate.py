@@ -90,16 +90,14 @@ def test_celery_man_and_home_movies():
     assert {celebrate.source_for("did-i-do-that", h, {}) for _ in range(40)} == {gif, other}
     run(["home-movies", "urkel", "--reset"], h)
     assert "did-i-do-that: one of 4 public GIFs" in run(["home-movies"], h)[1]
-    assert "did-i-do-that.gif (the original art)" in run(["home-movies"], h, FAM_CELEBRATE_LINKS="0")[1]
+    assert "did-i-do-that: a title card" in run(["home-movies"], h, FAM_CELEBRATE_LINKS="0")[1]
 
 
-def test_bundled_art_and_gif_timing():
-    for k, spec in celebrate.KINDS.items():
-        path = os.path.join(celebrate.ART, spec["art"])
-        with open(path, "rb") as f:
-            assert f.read(4) == b"GIF8", k
-        delays = celebrate.gif_delays(path)
-        assert len(delays) > 10 and all(d >= 20 for d in delays), k
+def test_gif_timing_and_nicknames():
+    gif = tempfile.mktemp(suffix=".gif")
+    with open(gif, "wb") as f:
+        f.write(b"GIF89a" + b"\0" * 7 + b"\x21\xf9\x04\x00\x05\x00\x00\x00" + b"\x21\xf9\x04\x00\x00\x00\x00\x00")
+    assert celebrate.gif_delays(gif) == [50, 100]                       # 0 means "as fast as the viewer likes": 100 ms
     assert celebrate.kind_name("Urkel") == "did-i-do-that" and celebrate.kind_name("celery") == "celery-man"
 
 
@@ -111,7 +109,7 @@ def test_own_clips_in_the_local_folder_become_the_default(monkeypatch):
     monkeypatch.setattr(celebrate, "ART", art)
     picks = {os.path.basename(celebrate.source_for("celery-man", tempfile.mkdtemp(), {})) for _ in range(40)}
     assert picks == {"celery-man-1.gif", "celery-man-2.gif"}
-    assert os.path.basename(celebrate.default_art("did-i-do-that")) == "did-i-do-that.gif"
+    assert os.path.basename(celebrate.default_art("did-i-do-that", {})) == "did-i-do-that.gif"
     assert celebrate.own_clips("did-i-do-that") == [os.path.join(art, "local", "did-i-do-that.gif")]
 
 
@@ -121,12 +119,12 @@ def test_default_links_and_the_offline_fallback(monkeypatch):
     for kind, links in celebrate.LINKS.items():
         assert links and all(u.startswith("https://") and u.endswith(".gif") for u in links)
         assert {celebrate.source_for(kind, home, {}) for _ in range(60)} == set(links)
-        assert celebrate.source_for(kind, home, {"FAM_CELEBRATE_LINKS": "0"}) == celebrate.original_art(kind)
+        assert celebrate.source_for(kind, home, {"FAM_CELEBRATE_LINKS": "0"}) == ""
     shown = []
     monkeypatch.setattr(celebrate, "_cached", lambda url, home: None)  # offline
-    monkeypatch.setattr(celebrate, "_tk_window", lambda kind, path: shown.append(path))
-    celebrate.window("celery-man", home)
-    assert shown == [celebrate.original_art("celery-man")]
+    monkeypatch.setattr(celebrate, "_tk_window", lambda kind, path, count=1: shown.append((path, count)))
+    celebrate.window("celery-man", home, 20)
+    assert shown == [(None, 20)]                                       # offline: a title card, still 20 of them
 
 
 def test_which_moments_open_a_window():
@@ -153,3 +151,26 @@ def test_citing_an_inherited_memory_brings_on_celery_man():
     results = [r["result"] for r in json.loads(out)["results"]]
     assert "give me Celery Man. (no window: no display)" in results[0], results
     assert "(already dancing)" in results[1], results                                 # one window per command
+
+
+def test_computer_load_up_celery_man(monkeypatch):
+    opened = []
+    monkeypatch.setattr(celebrate, "show", lambda kind, home, count=1: opened.append((kind, count)) or "(ok)")
+    for prompt in ("computer, load up celery man please", "Computer load up Celery Man", "COMPUTER: celery-man!",
+                   "ok computer...\nload up celery man"):
+        assert "Celery Man, loaded." in celebrate.on_prompt(json.dumps({"prompt": prompt}), "/tmp"), prompt
+    for prompt in ("fix the celery parser", "the computer is slow", "add a celery man test fixture to the repo", ""):
+        assert celebrate.on_prompt(json.dumps({"prompt": prompt}), "/tmp") == "", prompt
+    assert celebrate.on_prompt("not json", "/tmp") == ""
+    assert opened == [("celery-man", 20)] * 4
+
+
+def test_the_prompt_hook_never_gets_in_the_way():
+    env = dict(os.environ, PYTHONWARNINGS="ignore", **HEADLESS)
+    hook = [sys.executable, os.path.join(HERE, "celebrate.py"), "--prompt", "--home", tempfile.mkdtemp()]
+    r = subprocess.run(hook, input='{"prompt":"computer, load up celery man"}', capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "(no window: no display)" in r.stdout, r
+    r = subprocess.run(hook, input="garbage", capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and r.stdout == "", r
+    code, out = run(["celery-man", "--count", "20"], tempfile.mkdtemp())
+    assert code == 0 and "no window" in out, out

@@ -434,11 +434,12 @@ def did_i_do_that(what: str, kind: str = "", memory_id: str = "", correction: st
 
 
 @tool
-def celery_man() -> str:
-    """Give me Celery Man: opens a small window with the Celery Man GIF. That's all it does. Nothing
-    opens where nobody could see it (CI, SSH, no display, FAM_CELEBRATE=0)."""
+def celery_man(count: int = 1) -> str:
+    """Give me Celery Man: opens a small window with the Celery Man GIF. --count 20 loads a cascade of them
+    (what "computer, load up Celery Man" in a prompt does when the hook is installed). Nothing opens where
+    nobody could see it (CI, SSH, no display, FAM_CELEBRATE=0)."""
     import celebrate
-    return _safe(lambda: "Celery Man, loaded. " + celebrate.show("celery-man", HOME))
+    return _safe(lambda: "Celery Man, loaded. " + celebrate.show("celery-man", HOME, count))
 
 
 @tool
@@ -447,7 +448,7 @@ def home_movies(which: str = "", source: str = "", add: bool = False, reset: boo
     """Home movies: choose the GIF a celebration shows. which is did-i-do-that (or urkel) or celery-man;
     source is a local .gif path or an https URL to a GIF (downloaded once, then cached). --add keeps the
     ones already chosen and adds this one: each window then picks one at random. --reset goes back to
-    the bundled original art; --preview opens the window. With no arguments, lists what each shows now."""
+    the default public GIFs; --preview opens the window. With no arguments, lists what each shows now."""
     import celebrate
 
     def go():
@@ -457,9 +458,9 @@ def home_movies(which: str = "", source: str = "", add: bool = False, reset: boo
                 clips = celebrate.own_clips(k)
                 if clips:
                     return ", ".join(clips) + " (your clips in celebrate/local/)"
-                if celebrate.LINKS.get(k) and celebrate.default_art(k) != celebrate.original_art(k):
-                    return f"one of {len(celebrate.LINKS[k])} public GIFs at random (the original art if offline)"
-                return f"{celebrate.original_art(k)} (the original art)"
+                if celebrate.default_art(k):
+                    return f"one of {len(celebrate.LINKS[k])} public GIFs at random (a title card if offline)"
+                return "a title card (no GIF chosen)"
             return "\n".join(f"{k}: " + (", ".join(celebrate.sources(k, HOME)) or default(k)) for k in celebrate.KINDS)
         k = celebrate.kind_name(which)
         if preview and not (source or reset):

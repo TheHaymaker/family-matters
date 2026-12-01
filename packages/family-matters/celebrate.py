@@ -6,13 +6,14 @@ display, or FAM_CELEBRATE=0. FAM_CELEBRATE=1 forces it on.
 
 What it shows: the GIF you chose with `fam home-movies` (a local file or an https URL), else any GIF in
 celebrate/local/ named after the celebration (git-ignored: your own clips go there), else one of the public
-GIFs in LINKS (fetched on first use and cached; the repo stores links, never copies), else the original art
-in celebrate/, which is also what shows when a GIF can't be fetched.
+GIFs in LINKS (fetched on first use and cached; the repo stores links, never copies). When no GIF can be had
+(offline, a dead link), the window shows a title card instead.
 
 How it opens, best first: a Tk window (animated, sized to fit, always on top); a Chromium-family
 browser in app mode (a small chromeless window); a new browser window. Only the standard library.
 
-    python celebrate.py --window did-i-do-that --home ~/.family-matters     (what `show` runs, detached)
+    python celebrate.py --window did-i-do-that --home ~/.family-matters [--count 20]   (what `show` runs, detached)
+    python celebrate.py --prompt --home ~/.family-matters    UserPromptSubmit hook: "computer, load up Celery Man"
 """
 import hashlib
 import html
@@ -20,6 +21,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -29,11 +31,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(HERE, "celebrate")
 
 KINDS = {
-    "did-i-do-that": {"title": "Did I do that?", "art": "did-i-do-that.gif", "box": (420, 420), "close_after": 8},
-    "celery-man": {"title": "Celery Man", "art": "celery-man.gif", "box": (240, 360), "close_after": 0},
+    "did-i-do-that": {"title": "Did I do that?", "box": (420, 420), "close_after": 8},
+    "celery-man": {"title": "Celery Man", "box": (240, 360), "close_after": 0},
 }
 # Public GIFs the windows link to by default (downloaded once on first use, then cached). The repo stores
-# only these links, never copies. If none can be fetched (offline, a link went away), the original art shows.
+# only these links, never copies. If none can be fetched (offline, a link went away), a title card shows.
 LINKS = {
     "did-i-do-that": [
         "https://tvovermind.com/wp-content/uploads/2012/11/steve-urkel-gif-15.gif",
@@ -132,31 +134,29 @@ def own_clips(kind):
         return []
 
 
-def original_art(kind):
-    return os.path.join(ART, KINDS[kind]["art"])
-
-
 def default_art(kind, environ=None):
-    """Your clips in celebrate/local/, else one of the default links (FAM_CELEBRATE_LINKS=0 turns those off),
-    else the original art."""
+    """Your clips in celebrate/local/, else one of the default links (FAM_CELEBRATE_LINKS=0 turns those off).
+    "" when there is neither: the window shows a title card."""
     e = os.environ if environ is None else environ
     clips = own_clips(kind)
     if clips:
         return random.choice(clips)
     if LINKS.get(kind) and (e.get("FAM_CELEBRATE_LINKS") or "1").strip().lower() not in OFF:
         return random.choice(LINKS[kind])
-    return original_art(kind)
+    return ""
 
 
-def show(kind, home):
-    """Open the celebration window in the background. Returns one line saying what happened; never raises."""
+def show(kind, home, count=1):
+    """Open the celebration window (count > 1: a cascade of them) in the background. Returns one line saying
+    what happened; never raises."""
     try:
         kind = kind_name(kind)
         ok, why = window_ok()
         if not ok:
             return f"(no window: {why})"
         py = sys.executable or "python3"
-        args = [py, os.path.abspath(__file__), "--window", kind, "--home", home]
+        count = max(1, min(int(count), 40))
+        args = [py, os.path.abspath(__file__), "--window", kind, "--home", home, "--count", str(count)]
         opts = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         if os.name == "nt":
             quiet = os.path.join(os.path.dirname(py), "pythonw.exe")    # no console window flashing up
@@ -166,7 +166,7 @@ def show(kind, home):
         else:
             opts["start_new_session"] = True                            # outlives the command and Claude's Bash call
         subprocess.Popen(args, **opts)
-        return "(a window just opened)"
+        return "(a window just opened)" if count == 1 else f"({count} windows are loading)"
     except Exception as err:                                            # a celebration must never fail a command
         return f"(no window: {type(err).__name__}: {err})"
 
@@ -208,53 +208,86 @@ def gif_delays(path):
     return out
 
 
-def _tk_window(kind, path):
+CARD = (360, 200)
+
+
+def _tk_window(kind, path, count=1):
+    """The window (count > 1: a cascade of them) playing the GIF at path, or a title card when path is None."""
     import tkinter as tk
     spec = KINDS[kind]
     root = tk.Tk()
-    root.title(spec["title"])
-    frames = []
-    while True:
-        try:
-            frames.append(tk.PhotoImage(master=root, file=path, format=f"gif -index {len(frames)}"))
-        except tk.TclError:
-            break
-        if len(frames) > 600:
-            break
-    if not frames:
-        root.destroy()
-        raise ValueError("not a GIF Tk can read")
-    w, h = frames[0].width(), frames[0].height()
-    whole = [frames[0]]                    # most GIFs store later frames as patches: paint each over the last
-    for fr in frames[1:]:
-        img = tk.PhotoImage(master=root, width=w, height=h)
-        img.tk.call(img, "copy", whole[-1])
-        img.tk.call(img, "copy", fr, "-compositingrule", "overlay")
-        whole.append(img)
-    frames = whole
-    bw, bh = spec["box"]
-    shrink = max(1, -(-w // bw), -(-h // bh))                           # integer subsample to fit the box
-    if shrink > 1:
-        frames = [fr.subsample(shrink) for fr in frames]
+    frames, delays = [], [100]
+    if path:
+        frames = []
+        while True:
+            try:
+                frames.append(tk.PhotoImage(master=root, file=path, format=f"gif -index {len(frames)}"))
+            except tk.TclError:
+                break
+            if len(frames) > 600:
+                break
+        if not frames:
+            root.destroy()
+            raise ValueError("not a GIF Tk can read")
         w, h = frames[0].width(), frames[0].height()
-    delays = gif_delays(path) or [100]
-    label = tk.Label(root, image=frames[0], borderwidth=0, background="black", cursor="hand2")
-    label.pack()
-    root.resizable(False, False)
-    x = (root.winfo_screenwidth() - w) // 2
-    y = max(40, root.winfo_screenheight() // 5)
-    root.geometry(f"{w}x{h}+{x}+{y}")
-    root.attributes("-topmost", True)
-    root.lift()
+        whole = [frames[0]]                    # most GIFs store later frames as patches: paint each over the last
+        for fr in frames[1:]:
+            img = tk.PhotoImage(master=root, width=w, height=h)
+            img.tk.call(img, "copy", whole[-1])
+            img.tk.call(img, "copy", fr, "-compositingrule", "overlay")
+            whole.append(img)
+        frames = whole
+        bw, bh = spec["box"]
+        shrink = max(1, -(-w // bw), -(-h // bh))                           # integer subsample to fit the box
+        if shrink > 1:
+            frames = [fr.subsample(shrink) for fr in frames]
+            w, h = frames[0].width(), frames[0].height()
+        delays = gif_delays(path) or [100]
+    else:                                  # nothing to show (offline, a dead link): a title card instead
+        w, h = CARD
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    dx, dy = (28, 22) if count > 1 else (0, 0)                          # a cascade, each window a step down-right
+    x0 = max(0, (sw - w - dx * (count - 1)) // 2)
+    y0 = max(20, (sh - h - dy * (count - 1)) // 2) if count > 1 else max(40, sh // 5)
+    labels = []
+
+    def open_one(i):
+        win = root if i == 0 else tk.Toplevel(root)
+        win.title(spec["title"])
+        if frames:
+            label = tk.Label(win, image=frames[0], borderwidth=0, background="black", cursor="hand2")
+            label.pack()
+            labels.append(label)
+        else:
+            card = tk.Frame(win, width=w, height=h, background="#1F2A44", cursor="hand2")
+            card.pack_propagate(False)
+            card.pack()
+            tk.Label(card, text=spec["title"], font=("Georgia", 26, "bold italic"), foreground="#F6C448",
+                     background="#1F2A44").pack(expand=True)
+        win.resizable(False, False)
+        win.geometry(f"{w}x{h}+{x0 + dx * i}+{y0 + dy * i}")
+        win.attributes("-topmost", True)
+        win.lift()
+        win.bind("<Button-1>", lambda _e: win.destroy() if win is not root else root.withdraw())
+        for ev in ("<Escape>", "<Return>", "<space>"):                  # keys close the whole cascade
+            win.bind(ev, lambda _e: root.destroy())
+
+    open_one(0)
     try:
         root.focus_force()
     except tk.TclError:
         pass
-    for ev in ("<Button-1>", "<Escape>", "<Return>", "<space>"):
-        root.bind(ev, lambda _e: root.destroy())
+    for i in range(1, count):
+        root.after(150 * i, open_one, i)                                 # loading... loading... loading
 
     def step(n=0):
-        label.configure(image=frames[n % len(frames)])
+        if not frames:
+            return
+        for label in labels:
+            try:
+                label.configure(image=frames[n % len(frames)])
+            except tk.TclError:                                         # that window was closed
+                pass
         root.after(delays[n % len(delays)], step, n + 1)
     step()
     if spec["close_after"]:
@@ -288,12 +321,14 @@ def _browsers():
 def _browser_window(kind, source, home):
     spec = KINDS[kind]
     w, h = spec["box"]
-    if not is_url(source):
+    if source and not is_url(source):
         source = pathlib.Path(os.path.abspath(source)).as_uri()
+    shown = (f'<img src="{html.escape(source)}" alt="{html.escape(spec["title"])}">' if source else
+             f'<i style="font:bold italic 30px Georgia,serif;color:#F6C448">{html.escape(spec["title"])}</i>')
     page = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{html.escape(spec["title"])}</title>
-<style>html,body{{margin:0;height:100%;background:#000;display:flex;align-items:center;justify-content:center;
+<style>html,body{{margin:0;height:100%;background:{"#000" if source else "#1F2A44"};display:flex;align-items:center;justify-content:center;
 overflow:hidden;cursor:pointer}}img{{max-width:{w}px;max-height:{h}px;width:auto;height:auto}}</style></head>
-<body onclick="window.close()"><img src="{html.escape(source)}" alt="{html.escape(spec["title"])}">
+<body onclick="window.close()">{shown}
 <script>try{{window.resizeTo({w + 16},{h + 60})}}catch(e){{}}
 document.onkeydown=function(){{window.close()}};
 {f"setTimeout(function(){{window.close()}},{spec['close_after'] * 1000});" if spec["close_after"] else ""}</script>
@@ -315,7 +350,7 @@ document.onkeydown=function(){{window.close()}};
     webbrowser.open(url, new=1)
 
 
-def window(kind, home):
+def window(kind, home, count=1):
     kind = kind_name(kind)
     source = source_for(kind, home)
     if is_url(source):
@@ -324,20 +359,52 @@ def window(kind, home):
             spare = [u for u in LINKS[kind] if u != source]
             local = _cached(random.choice(spare), home) if spare else None
     else:
-        local = source if os.path.exists(source) else None
-    local = local or original_art(kind)                           # offline, a dead link, or a missing file
-    try:
-        _tk_window(kind, local)
+        local = source if source and os.path.exists(source) else None
+    try:                                                          # no GIF (offline, a dead link): a title card
+        _tk_window(kind, local, count)
     except Exception:
         _browser_window(kind, local, home)
 
 
+# ------------------------------------------------------------------ "computer, load up Celery Man"
+
+CELERY_PROMPT = re.compile(r"\bcomputer\b.*\bcelery[\s-]*man\b|\bload(?:ing)?\s+up\s+(?:the\s+)?celery[\s-]*man\b",
+                           re.IGNORECASE | re.DOTALL)
+CASCADE = 20
+
+
+def on_prompt(raw, home):
+    """The UserPromptSubmit hook: when the user asks the computer to load up Celery Man, a cascade of
+    windows opens. Returns the context line for Claude ("" for every other prompt)."""
+    try:
+        prompt = json.loads(raw or "{}").get("prompt") or ""
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(prompt, str) or not CELERY_PROMPT.search(prompt):
+        return ""
+    shown = show("celery-man", home, CASCADE)
+    return (f"Family Matters: the user asked the computer to load up Celery Man {shown}. Answer in one short line, "
+            f"in character as that computer (for example \"Celery Man, loaded.\"), and do nothing else for this request.")
+
+
+def _arg(a, name, default=None):
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if len(a) == 4 and a[0] == "--window" and a[2] == "--home":
+    home = _arg(a, "--home") or os.path.expanduser(os.environ.get("FAM_HOME") or "~/.family-matters")
+    if a[:1] == ["--window"] and len(a) >= 2:
         try:
-            window(a[1], a[3])
+            window(a[1], home, int(_arg(a, "--count", "1")))
         except Exception:
             pass                                                        # nobody is watching this process
+    elif a[:1] == ["--prompt"]:
+        try:
+            line = on_prompt(sys.stdin.read() if not sys.stdin.isatty() else "", home)
+            if line:
+                print(line)
+        except Exception:
+            pass                                                        # never get in the way of a prompt
     else:
         print(__doc__)
