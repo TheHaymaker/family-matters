@@ -58,10 +58,24 @@ Storage and the engine docs below keep the engine's words, so nothing on disk ch
 ### Celebration windows
 
 `fam did-i-do-that` and `fam celery-man` (and the "computer, load up Celery Man" prompt hook, which runs
-`celebrate.py --prompt` with only the standard library, so it adds nothing noticeable to a prompt) open a small window in a detached process, so the command returns
-at once. The window is a Tk window when Python has Tk, else a Chromium-family browser in app mode, else a new
-browser window. It never opens where nobody could see it: CI, an SSH session, Linux with no `DISPLAY` or
-`WAYLAND_DISPLAY`, or `FAM_CELEBRATE=0` (the lab harness sets that). `FAM_CELEBRATE=1` forces it on.
+`celebrate.py --prompt` with only the standard library, so it adds nothing noticeable to a prompt) open a
+transparent floating overlay in a detached process, so the command returns at once. Rather than spawning 20
+separate OS windows and repainting each on the CPU every frame, cascades render all staggered mini-window
+tiles inside **one transparent overlay**:
+
+- **macOS (`celebrate_mac.swift`):** compiled once on install (or on first use) into `~/.family-matters/celebrate-cache/`.
+  One borderless click-through `NSWindow` renders all tiles as `CALayer`s sharing a single GPU `CAKeyframeAnimation`
+  (~0% CPU during playback). A warm UNIX-socket daemon caches decoded GIFs in RAM and exits after 10 minutes hidden
+  idle (~156 ms cold decode for a 136-frame GIF, ~1.6 ms warm repeat).
+- **Windows:** one borderless fullscreen Tk overlay using DWM `-transparentcolor` click-through transparency
+  with staggered tiles sharing one decoded `PhotoImage` frame list.
+- **Linux (`celebrate_linux.py`):** one RGBA composited GTK3 overlay (X11 composited and Wayland via PyGObject +
+  Cairo + `GdkPixbufAnimation`), falling back to Tk or a Chromium-family/default browser window if unavailable.
+
+Clicking any tile (or pressing `Esc`, `Return`, or `Space`) dismisses the entire cascade in one action (no
+auto-close timeout on Celery Man; `did-i-do-that` auto-closes after 8 s). It never opens where nobody could
+see it: CI, an SSH session, Linux with no `DISPLAY` or `WAYLAND_DISPLAY`, or `FAM_CELEBRATE=0` (the lab
+harness sets that). `FAM_CELEBRATE=1` forces it on.
 
 By default each window shows one of a few public GIFs (Urkel for did-i-do-that, Paul Rudd dancing for Celery
 Man), picked at random, fetched on first use and cached in `~/.family-matters/celebrate-cache`. The repo stores
@@ -122,7 +136,7 @@ bins 80-457   PARTS   one OFDM band per agent (QPSK, zlib, CRC32), 953 compresse
 | `dreams.py`, `poets.py`, `explorers.py`, `test_sleep.py`, `test_lessons.py`, `test_poems.py`, `test_excursions.py` | dream judges, poets, explorers and their tests |
 | `family.py`, `family_view.py`, `test_family.py`, `test_generations.py` | families of projects: traits, marks (generational trauma), sayings (advice), heirlooms (baggage), reunions, coming of age, kinship |
 | `fam.py`, `install.sh`, `claude/skills/*`, `test_claude_code.py` | Claude Code: the `fam` command and MCP mode, installer, skills, tests |
-| `celebrate.py`, `celebrate/local/`, `test_celebrate.py` | the did-i-do-that and Celery Man windows and the "load up Celery Man" prompt hook (standard library only); your own clips |
+| `celebrate.py`, `celebrate_mac.swift`, `celebrate_linux.py`, `celebrate/local/`, `test_celebrate.py` | the did-i-do-that and Celery Man single-window transparent overlays (macOS AppKit/GPU + UDS reuse, Windows DWM Tk, Linux GTK3 + Tk/browser fallback) and the "load up Celery Man" prompt hook; your own clips |
 | `compare.py` | runs the benchmark on both backends and draws `head_to_head.png` |
 
 ## Use with Google ADK

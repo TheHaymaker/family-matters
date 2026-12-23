@@ -55,9 +55,17 @@ memory: 2 active, 0 repressed, 0 blessings-and-curses
 ## Did I do that? (and Celery Man)
 
 <p align="center">
-  <img src="assets/screenshots/did-i-do-that-window.png" alt="The Did I do that? window" height="190">
+  <img src="assets/screenshots/did-i-do-that-window.png" alt="The Did I do that? window" height="220">
   &nbsp;&nbsp;
-  <img src="assets/screenshots/celery-man-cascade.png" alt="Twenty Celery Man windows cascading after 'computer, load up Celery Man'" height="190">
+  <img src="assets/screenshots/celery-man-cascade.gif" alt="Recording of 'computer, load up Celery Man' cascading 20 floating windows over a terminal" height="220">
+</p>
+
+<p align="center">
+  <sub>
+    Live recording of <code>computer, load up Celery Man</code> ·
+    <a href="assets/screenshots/celery-man-cascade.mp4">MP4 video</a> ·
+    <a href="assets/screenshots/celery-man-cascade.png">PNG screenshot</a>
+  </sub>
 </p>
 
 Memory slips happen. Family Matters owns them, fixes them in one command, and makes a little noise about it.
@@ -83,11 +91,30 @@ a mistake, and every time **you** type `/did-i-do-that`; the other fixes Claude 
 **Give me Celery Man.** When Claude relies on something a related project handed down (it cites an inherited
 memory and the work goes through), Celery Man dances in a small window. `/celery-man` brings him on demand.
 And if you type **"computer, load up Celery Man"**, the computer obliges: twenty windows cascade across the
-screen, and Claude answers in character.
+screen, and Claude answers in character. Click any tile (or press `Esc` / `Return` / `Space`) to dismiss the
+whole cascade in one action.
+
+**Why 20 cascading windows don't tank performance.** Spawning 20 real Tkinter windows and repainting each one on
+the CPU every GIF frame takes ~2.3 s cold (for a 136-frame GIF) and burns ongoing WindowServer/CPU time. Instead,
+the cascade renders inside **one transparent floating overlay**:
+
+- **macOS (`celebrate_mac.swift`):** a single borderless, click-through transparent `NSWindow` hosts all 20
+  macOS-styled `CALayer` tiles sharing one decoded `CAKeyframeAnimation` on the GPU (**~0% CPU** during playback).
+  The helper stays warm on a UNIX domain socket (`celebrate-<hash>.sock`) with an in-memory GIF cache and exits
+  cleanly after 10 minutes idle, cutting a 136-frame decode from **~1.8 s** (Tk) to **~156 ms** cold and **~1.6 ms**
+  on warm repeat triggers.
+- **Windows:** a single borderless fullscreen Tk overlay using native DWM `-transparentcolor` click-through
+  transparency draws all 20 staggered tiles sharing one decoded `PhotoImage` frame list.
+- **Linux:** a single RGBA composited GTK3 overlay (`celebrate_linux.py`, when PyGObject + a compositor are
+  available) renders all 20 tiles with native `GdkPixbufAnimation`, falling back gracefully to Tk or a browser
+  window when no compositor is present.
+- **Single close escape hatch:** one click on any tile or pressing `Esc` / `Return` / `Space` clears all layers
+  and dismisses the entire cascade immediately (no lingering windows).
 
 Each window plays one of a few public GIFs at random, fetched on first use and cached; the repo stores only
-the links. The screenshots show the title card a window falls back to when it can't fetch one. Put your own clips in `packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never
-open in CI, SSH or headless sessions, or with `FAM_CELEBRATE=0`. [Details](packages/family-matters/README.md#celebration-windows).
+the links (offline, it falls back to the plain title card shown on the left). Put your own clips in
+`packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never open in CI, SSH or
+headless sessions, or with `FAM_CELEBRATE=0`. [Details](packages/family-matters/README.md#celebration-windows).
 
 ## Install
 
