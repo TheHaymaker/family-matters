@@ -23,7 +23,11 @@ Above long-term sit LESSONS: hardened, unfading, changed only by a vote. Below e
 is the ARCHIVE. Sleep (consolidation + association cycles), daydreams and poem-making are
 further down in this file; see README for the full design.
 """
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 import gzip
 import itertools
 import json
@@ -172,12 +176,20 @@ class MemoryStore:
 
     @contextmanager
     def _lock(self):
-        with open(os.path.join(self.root, ".lock"), "a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with open(os.path.join(self.root, ".lock"), "a+b") as f:
+            if fcntl is not None:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            else:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
             try:
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                else:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
     def _atomic(self, path, text):
         with open(path + ".tmp", "w") as f:

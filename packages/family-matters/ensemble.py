@@ -19,7 +19,11 @@ Every agent declares its votes in its own part as well as playing them into the
 score. audit() re-plays the declared parts and compares with the score: the
 "check the combined performance against the parts" test.
 """
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 import json
 import os
 import struct
@@ -61,12 +65,20 @@ class Ensemble:
     # ------------------------------------------------------------------ file
     @contextmanager
     def _lock(self):
-        with open(self.path + ".lock", "a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with open(self.path + ".lock", "a+b") as f:
+            if fcntl is not None:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            else:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
             try:
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                else:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
     @contextmanager
     def _txn(self):

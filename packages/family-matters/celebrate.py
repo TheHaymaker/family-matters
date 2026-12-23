@@ -408,9 +408,13 @@ def _win_tk_window(kind, path, count=1):
     title_h = 26
     tw = max(w, 180) + 2
     th = h + title_h + 2
-    dx, dy = (28, 22) if count > 1 else (0, 0)
+    if count > 1:
+        dx = min(28, max(10, (sw - tw - 48) // (count - 1)))
+        dy = min(22, max(8, (sh - th - 104) // (count - 1)))
+    else:
+        dx, dy = 0, 0
     x0 = max(12, (sw - tw - dx * (count - 1)) // 2)
-    y0 = max(12, (sh - th - dy * (count - 1)) // 2) if count > 1 else max(40, sh // 5)
+    y0 = max(12, (sh - 48 - th - dy * (count - 1)) // 2) if count > 1 else max(40, sh // 5)
 
     labels = []
     tile_bars = []
@@ -465,6 +469,8 @@ def _win_tk_window(kind, path, count=1):
         root.bind(ev, dismiss)
 
     root.deiconify()
+    root.attributes("-topmost", True)
+    root.lift()
     spawn_tile(0)
     try:
         root.focus_force()

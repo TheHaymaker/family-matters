@@ -111,6 +111,10 @@ the cascade renders inside **one transparent floating overlay**:
 - **Single close escape hatch:** one click on any tile or pressing `Esc` / `Return` / `Space` clears all layers
   and dismisses the entire cascade immediately (no lingering windows).
 
+| macOS (AppKit + CoreAnimation GPU) | Linux (Ubuntu 24.04 · GTK3 RGBA) | Windows 11 (DWM `-transparentcolor`) |
+|---|---|---|
+| <img src="assets/screenshots/celery-man-cascade.png" alt="macOS transparent Celery Man cascade" width="280"> | <img src="assets/screenshots/celery-man-linux.png" alt="Linux GTK3 RGBA transparent Celery Man cascade" width="280"> | <img src="assets/screenshots/celery-man-windows.png" alt="Windows 11 DWM transparent Celery Man cascade" width="280"> |
+
 Each window plays one of a few public GIFs at random, fetched on first use and cached; the repo stores only
 the links (offline, it falls back to the plain title card shown on the left). Put your own clips in
 `packages/family-matters/celebrate/local/`, or use `fam home-movies`. Windows never open in CI, SSH or

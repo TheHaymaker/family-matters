@@ -12,7 +12,11 @@ confidence * gamma ** (beats since it was cast). Nothing is rewritten each beat.
 
 Same public API as ensemble.Ensemble, so tools.Player works on either.
 """
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 import json
 import math
 import os
@@ -44,12 +48,20 @@ class MdEnsemble:
 
     @contextmanager
     def _lock(self):
-        with open(os.path.join(self.root, ".lock"), "a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with open(os.path.join(self.root, ".lock"), "a+b") as f:
+            if fcntl is not None:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            else:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
             try:
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                else:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
     @staticmethod
     def _parse(text):
