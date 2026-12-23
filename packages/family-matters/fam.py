@@ -434,11 +434,14 @@ def did_i_do_that(what: str, kind: str = "", memory_id: str = "", correction: st
 
 
 @tool
-def celery_man(count: int = 1) -> str:
-    """Give me Celery Man: opens a small window with the Celery Man GIF. --count 20 loads a cascade of them
-    (what "computer, load up Celery Man" in a prompt does when the hook is installed). Nothing opens where
-    nobody could see it (CI, SSH, no display, FAM_CELEBRATE=0)."""
+def celery_man(count: int = 1, message: str = "", title: str = "") -> str:
+    """Give me Celery Man: opens a Cinco Identity Generator 2.5 floating window with the Celery Man GIF.
+    --count 20 loads the full scattered multi-window collage with Paul's COMPUTER terminal and interactive
+    'Kick up the 4d3d3d3' button. Optional --message sets Paul's COMPUTER terminal text; --title sets the
+    window title (e.g. 'Tayne (BETA)' or 'Oyster'). Nothing opens where nobody could see it."""
     import celebrate
+    if message or title:
+        return _safe(lambda: "Yes, Paul. " + celebrate.show("celery-man", HOME, count, message=message, title=title))
     return _safe(lambda: "Celery Man, loaded. " + celebrate.show("celery-man", HOME, count))
 
 

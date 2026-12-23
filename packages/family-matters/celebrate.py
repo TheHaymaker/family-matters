@@ -36,6 +36,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(HERE, "celebrate")
 _ACTIVE_HOME = None
+_ACTIVE_OPTS = {}
 
 KINDS = {
     "did-i-do-that": {"title": "Did I do that?", "box": (420, 420), "close_after": 8},
@@ -229,25 +230,43 @@ def _fast_local_gif(kind, home):
     return source if os.path.exists(source) else ""
 
 
-def _mac_payload(kind, local_path, count):
-    spec = KINDS[kind]
-    w, h = spec["box"]
-    return {"gif": local_path or "", "title": spec["title"], "w": w, "h": h,
-            "count": count, "close_after": spec["close_after"]}
+def _all_local_gifs(kind, home, primary=None):
+    """Return all locally ready/cached GIF paths for kind so multi-window collages mix clips like the sketch."""
+    out = []
+    if primary and os.path.exists(primary):
+        out.append(primary)
+    pool = sources(kind, home) or own_clips(kind) or (LINKS.get(kind, []) if default_art(kind) else [])
+    for s in pool:
+        if is_url(s):
+            p = os.path.join(home, "celebrate-cache", hashlib.sha256(s.encode()).hexdigest()[:16] + ".gif")
+        else:
+            p = s
+        if p and os.path.exists(p) and p not in out:
+            out.append(p)
+    return out
 
 
-def _mac_launch_detached(bin_path, sock_path, kind, local_path, count):
+def _mac_payload(kind, local_path, count, gifs=None, message="", title=""):
     spec = KINDS[kind]
     w, h = spec["box"]
-    args = [bin_path, "--daemon", sock_path, local_path or "", spec["title"],
-            str(w), str(h), str(count), str(spec["close_after"])]
+    gif_list = [p for p in (gifs or ([local_path] if local_path else [])) if p]
+    return {"gif": local_path or "", "gifs": gif_list, "title": title or spec["title"], "w": w, "h": h,
+            "count": count, "close_after": spec["close_after"], "message": message or ""}
+
+
+def _mac_launch_detached(bin_path, sock_path, kind, local_path, count, gifs=None, message="", title=""):
+    spec = KINDS[kind]
+    w, h = spec["box"]
+    gif_list = [p for p in (gifs or ([local_path] if local_path else [])) if p]
+    args = [bin_path, "--daemon", sock_path, "\x1f".join(gif_list), title or spec["title"],
+            str(w), str(h), str(count), str(spec["close_after"]), message or ""]
     subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
 
 
-def show(kind, home, count=1):
-    """Open the celebration window (count > 1: a cascade of them) in the background. Returns one line saying
-    what happened; never raises."""
+def show(kind, home, count=1, message="", title=""):
+    """Open the celebration window (count > 1: a Cinco 2.5 scattered collage) in the background. Returns one line
+    saying what happened; never raises."""
     try:
         kind = kind_name(kind)
         ok, why = window_ok()
@@ -259,13 +278,19 @@ def show(kind, home, count=1):
             bin_path, sock_path = _mac_paths(home)
             local = _fast_local_gif(kind, home)
             if local is not None and sock_path:
-                if _mac_send(sock_path, _mac_payload(kind, local, count)):
+                gifs = _all_local_gifs(kind, home, primary=local) if count > 1 else ([local] if local else [])
+                payload = _mac_payload(kind, local, count, gifs=gifs, message=message, title=title)
+                if _mac_send(sock_path, payload):
                     return "(a window just opened)" if count == 1 else f"({count} windows are loading)"
                 if bin_path and os.path.exists(bin_path) and os.access(bin_path, os.X_OK):
-                    _mac_launch_detached(bin_path, sock_path, kind, local, count)
+                    _mac_launch_detached(bin_path, sock_path, kind, local, count, gifs=gifs, message=message, title=title)
                     return "(a window just opened)" if count == 1 else f"({count} windows are loading)"
         py = sys.executable or "python3"
         args = [py, os.path.abspath(__file__), "--window", kind, "--home", home, "--count", str(count)]
+        if message:
+            args += ["--message", message]
+        if title:
+            args += ["--title", title]
         opts = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         if os.name == "nt":
             quiet = os.path.join(os.path.dirname(py), "pythonw.exe")    # no console window flashing up
@@ -321,25 +346,31 @@ CARD = (360, 200)
 
 
 def _mac_window(kind, path, count, home):
-    """macOS: single transparent GPU-composited NSWindow overlay with warm UDS daemon reuse."""
+    """macOS: single transparent GPU-composited Cinco 2.5 NSWindow overlay with warm UDS daemon reuse."""
     bin_path = _mac_ensure_compiled(home)
     _, sock_path = _mac_paths(home)
     if not bin_path or not sock_path:
         return False
-    if _mac_send(sock_path, _mac_payload(kind, path, count)):
+    gifs = _all_local_gifs(kind, home, primary=path) if count > 1 else ([path] if path else [])
+    msg = _ACTIVE_OPTS.get("message", "")
+    title = _ACTIVE_OPTS.get("title", "")
+    payload = _mac_payload(kind, path, count, gifs=gifs, message=msg, title=title)
+    if _mac_send(sock_path, payload):
         return True
-    _mac_launch_detached(bin_path, sock_path, kind, path, count)
+    _mac_launch_detached(bin_path, sock_path, kind, path, count, gifs=gifs, message=msg, title=title)
     return True
 
 
-def _linux_gtk_window(kind, path, count):
-    """Linux: single RGBA transparent GTK3 overlay (X11 composited & Wayland). Returns False to fall back to Tk."""
+def _linux_gtk_window(kind, path, count, home=None):
+    """Linux: single RGBA transparent Cinco 2.5 GTK3 overlay (X11 composited & Wayland). Returns False to fall back."""
     script = os.path.join(HERE, "celebrate_linux.py")
     if not os.path.exists(script):
         return False
     spec = KINDS[kind]
     w, h = spec["box"]
-    # Prefer system python3 (where python3-gi/GTK3 typically lives), then current interpreter
+    gifs = _all_local_gifs(kind, home, primary=path) if (home and count > 1) else ([path] if path else [])
+    msg = _ACTIVE_OPTS.get("message", "")
+    title = _ACTIVE_OPTS.get("title", "") or spec["title"]
     candidates = []
     for exe in ("/usr/bin/python3", shutil.which("python3"), sys.executable):
         if exe and os.path.exists(exe) and exe not in candidates:
@@ -347,7 +378,7 @@ def _linux_gtk_window(kind, path, count):
     for py in candidates:
         try:
             r = subprocess.run(
-                [py, script, path or "", spec["title"], str(w), str(h), str(count), str(spec["close_after"])],
+                [py, script, "\x1f".join(gifs), title, str(w), str(h), str(count), str(spec["close_after"]), msg],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             if r.returncode == 0:
@@ -389,10 +420,21 @@ def _decode_tk_frames(root, path, spec):
     return frames, gif_delays(path) or [100], w, h
 
 
-def _win_tk_window(kind, path, count=1):
-    """Windows: single borderless fullscreen Tk overlay using DWM `-transparentcolor` click-through transparency."""
+_CINCO_SLOTS = [
+    (0.50, 0.28, False), (0.71, 0.48, True),  (0.30, 0.50, True),  (0.18, 0.42, True),
+    (0.82, 0.38, True),  (0.45, 0.52, False), (0.28, 0.24, False), (0.72, 0.24, False),
+    (0.58, 0.58, True),  (0.22, 0.64, False), (0.78, 0.64, False), (0.40, 0.22, True),
+    (0.61, 0.28, True),  (0.34, 0.62, True),  (0.67, 0.60, True),  (0.50, 0.56, False),
+    (0.20, 0.28, True),  (0.80, 0.50, True),  (0.38, 0.40, False), (0.62, 0.42, False),
+]
+
+
+def _win_tk_window(kind, path, count=1, home=None):
+    """Windows: single borderless Cinco 2.5 Tk overlay using DWM `-transparentcolor` transparency."""
     import tkinter as tk
     spec = KINDS[kind]
+    title_text = _ACTIVE_OPTS.get("title", "") or spec["title"]
+    msg_text = _ACTIVE_OPTS.get("message", "") or "Yes, Paul."
     KEY = "#010203"
     root = tk.Tk()
     root.withdraw()
@@ -401,23 +443,30 @@ def _win_tk_window(kind, path, count=1):
     root.attributes("-transparentcolor", KEY)
     root.configure(bg=KEY)
 
-    frames, delays, w, h = _decode_tk_frames(root, path, spec)
+    gif_paths = _all_local_gifs(kind, home, primary=path) if (home and count > 1) else ([path] if path else [])
+    clips = []
+    for gp in gif_paths[:4]:
+        try:
+            fr, dl, gw, gh = _decode_tk_frames(root, gp, {"box": (260, 290)})
+            if fr:
+                clips.append((fr, dl, gw, gh))
+        except Exception:
+            pass
+    if not clips and path:
+        fr, dl, gw, gh = _decode_tk_frames(root, path, spec)
+        if fr:
+            clips.append((fr, dl, gw, gh))
+
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
     root.geometry(f"{sw}x{sh}+0+0")
 
-    title_h = 26
-    tw = max(w, 180) + 2
-    th = h + title_h + 2
-    if count > 1:
-        dx = min(28, max(10, (sw - tw - 48) // (count - 1)))
-        dy = min(22, max(8, (sh - th - 104) // (count - 1)))
-    else:
-        dx, dy = 0, 0
-    x0 = max(12, (sw - tw - dx * (count - 1)) // 2)
-    y0 = max(12, (sh - 48 - th - dy * (count - 1)) // 2) if count > 1 else max(40, sh // 5)
-
-    labels = []
-    tile_bars = []
+    title_h = 22
+    show_terminal = (count > 1) or bool(_ACTIVE_OPTS.get("message"))
+    usable_h = max(260, sh - 210) if show_terminal else sh - 48
+    tile_labels = []   # (label, clip_idx)
+    tile_bars = []     # (bar, tlbl, b_left, b_dn, b_up)
+    state = {"spawned": count, "four_d": 0}
+    term_widgets = []
 
     def dismiss(_e=None):
         try:
@@ -425,45 +474,129 @@ def _win_tk_window(kind, path, count=1):
         except tk.TclError:
             pass
 
-    def bind_all(widget):
-        widget.bind("<Button-1>", dismiss)
+    def bind_all(widget, fn):
+        widget.bind("<Button-1>", fn)
         for child in widget.winfo_children():
-            bind_all(child)
+            bind_all(child, fn)
 
-    def spawn_tile(i):
-        # Dim previous frontmost tilebar so active highlight ripples forward
-        if tile_bars:
-            prev_outer, prev_bar, prev_lbl = tile_bars[-1]
-            try:
-                prev_outer.configure(bg="#2d2d30")
-                prev_bar.configure(bg="#232325")
-                prev_lbl.configure(bg="#232325", fg="#8e8e93")
-            except tk.TclError:
-                pass
-        outer = tk.Frame(root, width=tw, height=th, bg="#4a4a4e", bd=0, cursor="hand2")
-        outer.pack_propagate(False)
-        outer.place(x=x0 + dx * i, y=y0 + dy * i)
-        inner = tk.Frame(outer, bg="black" if frames else "#1F2A44", bd=0)
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
+    def make_cinco_box(x, y, w, h, title, active=True):
+        # Black 1px outline -> raised #ccc bevel -> white/gray 22px titlebar + inset content
+        frame = tk.Frame(root, width=w, height=h, bg="#000000", bd=0, cursor="hand2")
+        frame.pack_propagate(False)
+        frame.place(x=x, y=y)
+        bevel = tk.Frame(frame, bg="#cccccc", relief="raised", bd=2)
+        bevel.pack(fill="both", expand=True, padx=1, pady=1)
 
-        bar = tk.Frame(inner, height=title_h, bg="#2c2c2e")
+        bar_bg = "#ffffff" if active else "#cccccc"
+        txt_fg = "#000000" if active else "#666666"
+        bar = tk.Frame(bevel, height=title_h, bg=bar_bg)
         bar.pack(fill="x")
         bar.pack_propagate(False)
-        tlbl = tk.Label(bar, text=spec["title"], font=("Segoe UI", 9, "bold"),
-                        fg="#ececf0", bg="#2c2c2e", anchor="w", padx=8)
-        tlbl.pack(side="left", fill="y", expand=True)
-        tk.Label(bar, text="✕", font=("Segoe UI", 9), fg="#ececf0", bg="#c42b1c",
-                 width=3, anchor="center").pack(side="right", fill="y")
-        tile_bars.append((outer, bar, tlbl))
+        tk.Frame(bevel, height=1, bg="#000000").pack(fill="x")
 
-        if frames:
-            lbl = tk.Label(inner, image=frames[0], borderwidth=0, background="black", cursor="hand2")
-            lbl.pack(fill="both", expand=True)
-            labels.append(lbl)
+        b_left = tk.Label(bar, text="—", font=("Arial", 9, "bold"), fg="#000000", bg=bar_bg, width=3)
+        b_left.pack(side="left", fill="y")
+        tk.Frame(bar, width=1, bg="#888888").pack(side="left", fill="y")
+        tlbl = tk.Label(bar, text=title, font=("Arial", 9), fg=txt_fg, bg=bar_bg, anchor="w", padx=6)
+        tlbl.pack(side="left", fill="both", expand=True)
+        tk.Frame(bar, width=1, bg="#888888").pack(side="left", fill="y")
+        b_dn = tk.Label(bar, text="▼", font=("Arial", 7), fg="#000000", bg=bar_bg, width=3)
+        b_dn.pack(side="left", fill="y")
+        tk.Frame(bar, width=1, bg="#888888").pack(side="left", fill="y")
+        b_up = tk.Label(bar, text="▲", font=("Arial", 7), fg="#000000", bg=bar_bg, width=3)
+        b_up.pack(side="left", fill="y")
+
+        wrap = tk.Frame(bevel, bg="#666666")
+        wrap.pack(fill="both", expand=True, padx=3, pady=3)
+        content = tk.Frame(wrap, bg="#ffffff")
+        content.pack(fill="both", expand=True, padx=1, pady=1)
+        return frame, content, (bar, tlbl, b_left, b_dn, b_up)
+
+    def raise_terminal():
+        for w in term_widgets:
+            try:
+                w.lift()
+            except tk.TclError:
+                pass
+
+    def spawn_tile(i):
+        if tile_bars:
+            pb, pt, pl, pd, pu = tile_bars[-1]
+            for w in (pb, pl, pd, pu):
+                try:
+                    w.configure(bg="#cccccc")
+                except tk.TclError:
+                    pass
+            try:
+                pt.configure(bg="#cccccc", fg="#666666")
+            except tk.TclError:
+                pass
+
+        if count == 1 and state["four_d"] == 0:
+            cw = max(180, clips[0][2]) if clips else CARD[0]
+            ch = max(140, clips[0][3]) if clips else CARD[1]
+            tw, th = cw + 14, ch + title_h + 14
+            x, y = max(12, (sw - tw) // 2), max(40, sh // 5)
         else:
-            tk.Label(inner, text=spec["title"], font=("Georgia", 26, "bold italic"),
+            slot = _CINCO_SLOTS[i % len(_CINCO_SLOTS)]
+            ring = i // len(_CINCO_SLOTS)
+            tw = (206 if slot[2] else 296)
+            th = (296 if slot[2] else 224)
+            tw = min(tw, max(160, sw - 40))
+            th = min(th, max(160, usable_h - 10))
+            jx = int(((ring * 31 + i * 7) % 45 - 22) * (1.4 if ring > 0 else 0.4))
+            jy = int(((ring * 23 + i * 11) % 35 - 17) * (1.4 if ring > 0 else 0.4))
+            x = min(max(12, int(slot[0] * sw - tw / 2 + jx)), max(12, sw - tw - 12))
+            y = min(max(12, int(slot[1] * usable_h - th / 2 + jy)), max(12, usable_h - th + 30))
+
+        frame, content, bar_tuple = make_cinco_box(x, y, tw, th, title_text, active=True)
+        tile_bars.append(bar_tuple)
+        if clips:
+            cidx = i % len(clips)
+            lbl = tk.Label(content, image=clips[cidx][0][0], borderwidth=0, background="#ffffff", cursor="hand2")
+            lbl.pack(fill="both", expand=True)
+            tile_labels.append((lbl, cidx))
+        else:
+            content.configure(bg="#1F2A44")
+            tk.Label(content, text=title_text, font=("Georgia", 24, "bold italic"),
                      foreground="#F6C448", background="#1F2A44").pack(expand=True)
-        bind_all(outer)
+        bind_all(frame, dismiss)
+        raise_terminal()
+
+    term_lbl = None
+    if show_terminal:
+        tw = min(660, sw - 48)
+        th = 100
+        tx = (sw - tw) // 2
+        ty = max(12, sh - 48 - th - 52)
+        tframe, tcontent, _ = make_cinco_box(tx, ty, tw, th, "Paul's COMPUTER", active=True)
+        tcontent.configure(bg="#000000")
+        term_lbl = tk.Label(tcontent, text=msg_text, font=("Consolas", 14), fg="#ffffff", bg="#000000",
+                            anchor="nw", justify="left", padx=10, pady=8)
+        term_lbl.pack(fill="both", expand=True)
+        bind_all(tframe, dismiss)
+        term_widgets.append(tframe)
+
+        def kick_4d(_e=None):
+            state["four_d"] += 1
+            if term_lbl is not None:
+                m = "4d3d3d3 engaged." if state["four_d"] == 1 else f"4d3d3d3 MAXIMUM (x{state['four_d']})."
+                term_lbl.configure(text=m)
+            start = state["spawned"]
+            state["spawned"] += 8
+            for k in range(8):
+                root.after(55 * k, spawn_tile, start + k)
+
+        by = ty + th + 8
+        b1 = tk.Button(root, text="Kick up the 4d3d3d3", font=("Arial", 9, "bold"),
+                       bg="#cccccc", fg="#000000", relief="raised", bd=2, padx=10, pady=4,
+                       command=kick_4d, cursor="hand2")
+        b2 = tk.Button(root, text="Dismiss (Esc)", font=("Arial", 9, "bold"),
+                       bg="#cccccc", fg="#000000", relief="raised", bd=2, padx=10, pady=4,
+                       command=dismiss, cursor="hand2")
+        b1.place(x=sw // 2 - 155, y=by)
+        b2.place(x=sw // 2 + 25, y=by)
+        term_widgets.extend([b1, b2])
 
     for ev in ("<Escape>", "<Return>", "<space>"):
         root.bind(ev, dismiss)
@@ -477,19 +610,23 @@ def _win_tk_window(kind, path, count=1):
     except tk.TclError:
         pass
     for i in range(1, count):
-        root.after(60 * i, spawn_tile, i)
+        root.after(70 * i, spawn_tile, i)
 
-    def step(n=0):
-        if not frames:
-            return
-        for label in labels:
-            try:
-                label.configure(image=frames[n % len(frames)])
-            except tk.TclError:
-                pass
-        root.after(delays[n % len(delays)], step, n + 1)
+    if clips:
+        def make_stepper(cidx):
+            frames, delays, _, _ = clips[cidx]
+            def step(n=0):
+                for lbl, idx in tile_labels:
+                    if idx == cidx:
+                        try:
+                            lbl.configure(image=frames[n % len(frames)])
+                        except tk.TclError:
+                            pass
+                root.after(delays[n % len(delays)], step, n + 1)
+            return step
+        for cidx in range(len(clips)):
+            make_stepper(cidx)()
 
-    step()
     if spec["close_after"]:
         root.after(spec["close_after"] * 1000, dismiss)
     root.mainloop()
@@ -506,13 +643,13 @@ def _tk_window(kind, path, count=1):
             pass
     elif os.name == "nt":
         try:
-            _win_tk_window(kind, path, count)
+            _win_tk_window(kind, path, count, home=home)
             return
         except Exception:
             pass
     elif sys.platform.startswith("linux"):
         try:
-            if _linux_gtk_window(kind, path, count):
+            if _linux_gtk_window(kind, path, count, home=home):
                 return
         except Exception:
             pass
@@ -633,9 +770,10 @@ document.onkeydown=function(){{window.close()}};
     webbrowser.open(url, new=1)
 
 
-def window(kind, home, count=1):
-    global _ACTIVE_HOME
+def window(kind, home, count=1, message="", title=""):
+    global _ACTIVE_HOME, _ACTIVE_OPTS
     _ACTIVE_HOME = home
+    _ACTIVE_OPTS = {"message": message, "title": title}
     kind = kind_name(kind)
     source = source_for(kind, home)
     if is_url(source):
@@ -681,7 +819,9 @@ if __name__ == "__main__":
     home = _arg(a, "--home") or os.path.expanduser(os.environ.get("FAM_HOME") or "~/.family-matters")
     if a[:1] == ["--window"] and len(a) >= 2:
         try:
-            window(a[1], home, int(_arg(a, "--count", "1")))
+            window(a[1], home, int(_arg(a, "--count", "1")),
+                   message=_arg(a, "--message", "") or "",
+                   title=_arg(a, "--title", "") or "")
         except Exception:
             pass                                                        # nobody is watching this process
     elif a[:1] == ["--prompt"]:

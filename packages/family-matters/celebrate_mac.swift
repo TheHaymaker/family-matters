@@ -3,14 +3,15 @@ import Darwin
 import ImageIO
 import QuartzCore
 
-// Single-window GPU-composited transparent cascade overlay for macOS.
-// One borderless transparent NSWindow hosts up to 40 CALayer mini-windows sharing a single
-// decoded [CGImage] CAKeyframeAnimation (near-zero CPU during playback).
-// Clicking any tile or pressing Escape/Return/Space dismisses the entire cascade at once.
+// Single-window GPU-composited transparent Cinco Identity Generator 2.5 overlay for macOS.
+// Faithful to the Tim & Eric "Celery Man" sketch (Windows 3.1 / Cinco 2.5 retro chrome,
+// scattered multi-window collage mixing all cached GIF clips, subtle CRT scanlines,
+// "Paul's COMPUTER" terminal box, interactive "Kick up the 4d3d3d3" button, and
+// single-action dismissal via click or Escape/Return/Space).
 //
 // Usage:
-//   celebrate_mac --daemon <sock_path> [gif_path title box_w box_h count close_after]
-//   celebrate_mac <gif_path> <title> <box_w> <box_h> <count> <close_after>
+//   celebrate_mac --daemon <sock_path> [gifs_us_sep title box_w box_h count close_after [message]]
+//   celebrate_mac <gifs_us_sep> <title> <box_w> <box_h> <count> <close_after> [message]
 
 struct GifData {
     let frames: [CGImage]
@@ -20,35 +21,33 @@ struct GifData {
 }
 
 struct ShowRequest {
-    let gifPath: String
+    let gifPaths: [String]
     let title: String
     let boxW: CGFloat
     let boxH: CGFloat
     let count: Int
     let closeAfter: Double
+    let message: String
 }
 
-struct TileHandle {
+struct CincoTileHandle {
     let outer: CALayer
-    let body: CALayer
-    let bar: CALayer
-    let dots: [CALayer]
+    let titleBar: CALayer
     let titleLayer: CATextLayer
-    let closeCross: CATextLayer
-    let closeDotRect: CGRect // in tile-local (flipped) coordinates
+    let btnLeft: CALayer
+    let btnDown: CALayer
+    let btnUp: CALayer
 }
 
 final class GifCache {
     private var entries: [String: (GifData, CAKeyframeAnimation?)] = [:]
     private var order: [String] = []
-    private let maxEntries = 8
+    private let maxEntries = 16
 
     func load(path: String, maxW: CGFloat, maxH: CGFloat) -> (GifData, CAKeyframeAnimation?)? {
         guard !path.isEmpty else { return nil }
         let key = "\(path)|\(Int(maxW))x\(Int(maxH))"
-        if let hit = entries[key] {
-            return hit
-        }
+        if let hit = entries[key] { return hit }
         guard let gif = decodeGif(path: path, maxW: maxW, maxH: maxH) else { return nil }
         let anim = makeKeyframeAnimation(gif: gif)
         let val = (gif, anim)
@@ -128,40 +127,49 @@ final class GifCache {
     }
 }
 
+func makeScanlinePatternColor() -> CGColor? {
+    let w = 4, h = 3
+    let bytesPerRow = w * 4
+    var pixels = [UInt8](repeating: 0, count: bytesPerRow * h)
+    for x in 0..<w {
+        let off = 2 * bytesPerRow + x * 4
+        pixels[off + 3] = 38 // ~15% black CRT scanline
+    }
+    let cs = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: &pixels, width: w, height: h, bitsPerComponent: 8,
+        bytesPerRow: bytesPerRow, space: cs,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ), let img = ctx.makeImage() else { return nil }
+    let nsImg = NSImage(cgImage: img, size: NSSize(width: w, height: h))
+    return NSColor(patternImage: nsImg).cgColor
+}
+
 final class CascadeView: NSView {
-    var tiles: [TileHandle] = []
+    var tiles: [CincoTileHandle] = []
+    var terminalLayer: CALayer?
+    var fourDBtnRect: CGRect = .zero
+    var dismissBtnRect: CGRect = .zero
     var onDismiss: (() -> Void)?
-    private var trackingArea: NSTrackingArea?
+    var onKick4d: (() -> Void)?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let ta = trackingArea { removeTrackingArea(ta) }
-        let ta = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(ta)
-        trackingArea = ta
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        guard let top = tiles.last else { return }
-        let localPt = CGPoint(x: pt.x - top.outer.frame.origin.x, y: pt.y - top.outer.frame.origin.y)
-        let hovering = top.closeDotRect.insetBy(dx: -4, dy: -4).contains(localPt)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        top.closeCross.opacity = hovering ? 1.0 : 0.0
-        CATransaction.commit()
-    }
-
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
+        if !fourDBtnRect.isEmpty && fourDBtnRect.contains(pt) {
+            onKick4d?()
+            return
+        }
+        if !dismissBtnRect.isEmpty && dismissBtnRect.contains(pt) {
+            onDismiss?()
+            return
+        }
+        if let term = terminalLayer, term.frame.contains(pt) {
+            onDismiss?()
+            return
+        }
         for tile in tiles.reversed() {
             if tile.outer.frame.contains(pt) {
                 onDismiss?()
@@ -181,12 +189,23 @@ final class OverlayController {
     private let cache = GifCache()
     private let daemonMode: Bool
     private let idleExitSec: Double = 600.0
+    private let scanlineColor: CGColor? = makeScanlinePatternColor()
     private var window: NSWindow?
     private var rootView: CascadeView?
     private var pendingWork: [DispatchWorkItem] = []
     private var autoCloseWork: DispatchWorkItem?
     private var idleWork: DispatchWorkItem?
     private var isVisible = false
+
+    private var activeReq: ShowRequest?
+    private var loadedClips: [(GifData, CAKeyframeAnimation?)] = []
+    private var activeScreenFrame: CGRect = .zero
+    private var activeScale: CGFloat = 2.0
+    private var terminalTextLayer: CATextLayer?
+    private var fourDBtnLayer: CALayer?
+    private var dismissBtnLayer: CALayer?
+    private var fourDLevel: Int = 0
+    private var spawnedCount: Int = 0
 
     init(daemonMode: Bool) {
         self.daemonMode = daemonMode
@@ -218,12 +237,12 @@ final class OverlayController {
         win.level = .floating
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         win.isReleasedWhenClosed = false
-        win.acceptsMouseMovedEvents = true
 
         let view = CascadeView(frame: CGRect(origin: .zero, size: frame.size))
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.clear.cgColor
         view.onDismiss = { [weak self] in self?.dismiss() }
+        view.onKick4d = { [weak self] in self?.kick4d3d3d3() }
         win.contentView = view
         window = win
         rootView = view
@@ -237,129 +256,320 @@ final class OverlayController {
         autoCloseWork = nil
     }
 
-    private func setActiveStyle(_ tile: TileHandle, active: Bool) {
-        let activeColors: [CGColor] = [
-            NSColor(calibratedRed: 1.0, green: 0.373, blue: 0.341, alpha: 1.0).cgColor,
-            NSColor(calibratedRed: 0.996, green: 0.737, blue: 0.180, alpha: 1.0).cgColor,
-            NSColor(calibratedRed: 0.157, green: 0.784, blue: 0.251, alpha: 1.0).cgColor,
-        ]
-        let inactiveColor = NSColor(white: 0.34, alpha: 1.0).cgColor
-        tile.outer.shadowOpacity = active ? 0.55 : 0.32
-        tile.outer.shadowRadius = active ? 18 : 10
-        tile.body.borderColor = NSColor(white: 1.0, alpha: active ? 0.22 : 0.12).cgColor
-        tile.bar.backgroundColor = NSColor(white: active ? 0.18 : 0.14, alpha: 0.98).cgColor
-        tile.titleLayer.foregroundColor = NSColor(white: active ? 0.92 : 0.58, alpha: 1.0).cgColor
-        for (idx, dot) in tile.dots.enumerated() {
-            dot.backgroundColor = active ? activeColors[idx] : inactiveColor
-        }
-        if !active {
-            tile.closeCross.opacity = 0.0
-        }
+    private func addBevel(to layer: CALayer, size: CGSize, inset: CGFloat, scale: CGFloat) {
+        let hi = NSColor.white.cgColor
+        let sh = NSColor(white: 0.533, alpha: 1.0).cgColor // #888888
+        let top = CALayer(); top.frame = CGRect(x: inset, y: inset, width: size.width - inset * 2, height: 1); top.backgroundColor = hi; top.contentsScale = scale
+        let left = CALayer(); left.frame = CGRect(x: inset, y: inset, width: 1, height: size.height - inset * 2); left.backgroundColor = hi; left.contentsScale = scale
+        let bot = CALayer(); bot.frame = CGRect(x: inset, y: size.height - inset - 1, width: size.width - inset * 2, height: 1); bot.backgroundColor = sh; bot.contentsScale = scale
+        let right = CALayer(); right.frame = CGRect(x: size.width - inset - 1, y: inset, width: 1, height: size.height - inset * 2); right.backgroundColor = sh; right.contentsScale = scale
+        layer.addSublayer(top); layer.addSublayer(left); layer.addSublayer(bot); layer.addSublayer(right)
     }
 
-    private func makeTile(
+    private func setCincoActive(_ tile: CincoTileHandle, active: Bool) {
+        let barCol = active ? NSColor.white.cgColor : NSColor(white: 0.80, alpha: 1.0).cgColor
+        let txtCol = active ? NSColor.black.cgColor : NSColor(white: 0.40, alpha: 1.0).cgColor
+        tile.titleBar.backgroundColor = barCol
+        tile.btnLeft.backgroundColor = barCol
+        tile.btnDown.backgroundColor = barCol
+        tile.btnUp.backgroundColor = barCol
+        tile.titleLayer.foregroundColor = txtCol
+        tile.outer.shadowOpacity = active ? 0.42 : 0.25
+        tile.outer.shadowRadius = active ? 12 : 6
+    }
+
+    private func makeCincoFrame(
         frame: CGRect,
         title: String,
-        gif: GifData?,
-        anim: CAKeyframeAnimation?,
-        scale: CGFloat
-    ) -> TileHandle {
-        let titleH: CGFloat = 26
-        let cornerR: CGFloat = 10
+        active: Bool,
+        scale: CGFloat,
+        contentBuilder: (CALayer, CGRect) -> Void
+    ) -> CincoTileHandle {
+        let titleH: CGFloat = 22
+        let bezel: CGFloat = 3
 
         let outer = CALayer()
         outer.frame = frame
+        outer.backgroundColor = NSColor(white: 0.80, alpha: 1.0).cgColor // #cccccc
+        outer.borderWidth = 1.0
+        outer.borderColor = NSColor.black.cgColor
         outer.shadowColor = NSColor.black.cgColor
-        outer.shadowOffset = CGSize(width: 0, height: 6)
-        outer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: frame.size),
-                                  cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+        outer.shadowOffset = CGSize(width: 2, height: 4)
+        outer.shadowPath = CGPath(rect: CGRect(origin: .zero, size: frame.size), transform: nil)
         outer.contentsScale = scale
 
-        let body = CALayer()
-        body.frame = CGRect(origin: .zero, size: frame.size)
-        body.cornerRadius = cornerR
-        body.masksToBounds = true
-        body.backgroundColor = (gif != nil)
-            ? NSColor.black.cgColor
-            : NSColor(calibratedRed: 0.122, green: 0.165, blue: 0.267, alpha: 1.0).cgColor
-        body.borderWidth = 1.0
-        body.contentsScale = scale
-        outer.addSublayer(body)
+        addBevel(to: outer, size: frame.size, inset: 1, scale: scale)
 
         let bar = CALayer()
-        bar.frame = CGRect(x: 0, y: 0, width: frame.width, height: titleH)
+        bar.frame = CGRect(x: 1, y: 1, width: frame.width - 2, height: titleH)
         bar.contentsScale = scale
-        body.addSublayer(bar)
+        outer.addSublayer(bar)
 
-        let sep = CALayer()
-        sep.frame = CGRect(x: 0, y: titleH - 1, width: frame.width, height: 1)
-        sep.backgroundColor = NSColor(white: 0.0, alpha: 0.5).cgColor
-        bar.addSublayer(sep)
+        let barLine = CALayer()
+        barLine.frame = CGRect(x: 0, y: titleH - 1, width: bar.frame.width, height: 1)
+        barLine.backgroundColor = NSColor.black.cgColor
+        bar.addSublayer(barLine)
 
-        var dots: [CALayer] = []
-        var closeDotRect = CGRect.zero
-        for idx in 0..<3 {
-            let dot = CALayer()
-            let r = CGRect(x: 10 + CGFloat(idx) * 18, y: (titleH - 11) / 2, width: 11, height: 11)
-            dot.frame = r
-            dot.cornerRadius = 5.5
-            dot.contentsScale = scale
-            bar.addSublayer(dot)
-            dots.append(dot)
-            if idx == 0 { closeDotRect = r }
+        let btnLeft = CALayer()
+        btnLeft.frame = CGRect(x: 0, y: 0, width: 24, height: titleH - 1)
+        btnLeft.contentsScale = scale
+        let dash = CALayer()
+        dash.frame = CGRect(x: 6, y: 9.5, width: 12, height: 2)
+        dash.backgroundColor = NSColor.black.cgColor
+        btnLeft.addSublayer(dash)
+        let divL = CALayer()
+        divL.frame = CGRect(x: 23, y: 0, width: 1, height: titleH - 1)
+        divL.backgroundColor = NSColor(white: 0.533, alpha: 1.0).cgColor
+        btnLeft.addSublayer(divL)
+        bar.addSublayer(btnLeft)
+
+        let btnUp = CALayer()
+        btnUp.frame = CGRect(x: bar.frame.width - 22, y: 0, width: 22, height: titleH - 1)
+        btnUp.contentsScale = scale
+        let divU = CALayer()
+        divU.frame = CGRect(x: 0, y: 0, width: 1, height: titleH - 1)
+        divU.backgroundColor = NSColor(white: 0.533, alpha: 1.0).cgColor
+        btnUp.addSublayer(divU)
+        let upTxt = CATextLayer()
+        upTxt.string = "▲"
+        upTxt.font = NSFont(name: "Arial", size: 9) ?? NSFont.systemFont(ofSize: 9)
+        upTxt.fontSize = 9
+        upTxt.foregroundColor = NSColor.black.cgColor
+        upTxt.alignmentMode = .center
+        upTxt.contentsScale = scale
+        upTxt.frame = CGRect(x: 1, y: 4, width: 21, height: 13)
+        btnUp.addSublayer(upTxt)
+        bar.addSublayer(btnUp)
+
+        let btnDown = CALayer()
+        btnDown.frame = CGRect(x: bar.frame.width - 44, y: 0, width: 22, height: titleH - 1)
+        btnDown.contentsScale = scale
+        let divD = CALayer()
+        divD.frame = CGRect(x: 0, y: 0, width: 1, height: titleH - 1)
+        divD.backgroundColor = NSColor(white: 0.533, alpha: 1.0).cgColor
+        btnDown.addSublayer(divD)
+        let downTxt = CATextLayer()
+        downTxt.string = "▼"
+        downTxt.font = NSFont(name: "Arial", size: 9) ?? NSFont.systemFont(ofSize: 9)
+        downTxt.fontSize = 9
+        downTxt.foregroundColor = NSColor.black.cgColor
+        downTxt.alignmentMode = .center
+        downTxt.contentsScale = scale
+        downTxt.frame = CGRect(x: 1, y: 4, width: 21, height: 13)
+        btnDown.addSublayer(downTxt)
+        bar.addSublayer(btnDown)
+
+        let titleLayer = CATextLayer()
+        titleLayer.string = title
+        titleLayer.font = NSFont(name: "Arial", size: 12) ?? NSFont.systemFont(ofSize: 12)
+        titleLayer.fontSize = 12
+        titleLayer.alignmentMode = .left
+        titleLayer.truncationMode = .end
+        titleLayer.contentsScale = scale
+        titleLayer.frame = CGRect(x: 31, y: 4, width: max(10, bar.frame.width - 78), height: 15)
+        bar.addSublayer(titleLayer)
+
+        let wrapRect = CGRect(
+            x: 1 + bezel,
+            y: 1 + titleH + bezel,
+            width: frame.width - 2 - bezel * 2,
+            height: frame.height - 2 - titleH - bezel * 2
+        )
+        let wrapper = CALayer()
+        wrapper.frame = wrapRect
+        wrapper.borderWidth = 1.0
+        wrapper.borderColor = NSColor(white: 0.40, alpha: 1.0).cgColor
+        wrapper.masksToBounds = true
+        wrapper.contentsScale = scale
+        outer.addSublayer(wrapper)
+
+        contentBuilder(wrapper, CGRect(x: 1, y: 1, width: wrapRect.width - 2, height: wrapRect.height - 2))
+
+        let handle = CincoTileHandle(
+            outer: outer, titleBar: bar, titleLayer: titleLayer,
+            btnLeft: btnLeft, btnDown: btnDown, btnUp: btnUp
+        )
+        setCincoActive(handle, active: active)
+        return handle
+    }
+
+    private func makeGifTile(
+        frame: CGRect,
+        title: String,
+        clip: (GifData, CAKeyframeAnimation?)?,
+        scale: CGFloat
+    ) -> CincoTileHandle {
+        return makeCincoFrame(frame: frame, title: title, active: true, scale: scale) { wrapper, innerRect in
+            if let (gif, anim) = clip {
+                wrapper.backgroundColor = NSColor.white.cgColor
+                let imgLayer = CALayer()
+                imgLayer.frame = innerRect
+                imgLayer.contents = gif.frames[0]
+                imgLayer.contentsGravity = .resizeAspectFill
+                imgLayer.masksToBounds = true
+                imgLayer.contentsScale = scale
+                if let anim = anim {
+                    imgLayer.add(anim, forKey: "gif")
+                }
+                wrapper.addSublayer(imgLayer)
+                if let scan = scanlineColor {
+                    let scanLayer = CALayer()
+                    scanLayer.frame = innerRect
+                    scanLayer.backgroundColor = scan
+                    wrapper.addSublayer(scanLayer)
+                }
+            } else {
+                wrapper.backgroundColor = NSColor(calibratedRed: 0.122, green: 0.165, blue: 0.267, alpha: 1.0).cgColor
+                let cardTxt = CATextLayer()
+                cardTxt.string = title
+                cardTxt.font = NSFont(name: "Georgia-BoldItalic", size: 24) ?? NSFont.boldSystemFont(ofSize: 24)
+                cardTxt.fontSize = 24
+                cardTxt.foregroundColor = NSColor(calibratedRed: 0.965, green: 0.769, blue: 0.282, alpha: 1.0).cgColor
+                cardTxt.alignmentMode = .center
+                cardTxt.contentsScale = scale
+                cardTxt.frame = CGRect(x: 8, y: (innerRect.height - 32) / 2, width: innerRect.width - 16, height: 34)
+                wrapper.addSublayer(cardTxt)
+            }
         }
+    }
 
-        let closeCross = CATextLayer()
-        closeCross.string = "×"
-        closeCross.font = NSFont.systemFont(ofSize: 10, weight: .bold)
-        closeCross.fontSize = 10
-        closeCross.foregroundColor = NSColor(calibratedRed: 0.30, green: 0.0, blue: 0.0, alpha: 0.9).cgColor
-        closeCross.alignmentMode = .center
-        closeCross.contentsScale = scale
-        closeCross.frame = CGRect(x: closeDotRect.minX, y: closeDotRect.minY - 1.5, width: 11, height: 12)
-        closeCross.opacity = 0.0
-        bar.addSublayer(closeCross)
+    private func makeRetroButton(rect: CGRect, label: String, scale: CGFloat) -> CALayer {
+        let btn = CALayer()
+        btn.frame = rect
+        btn.backgroundColor = NSColor(white: 0.80, alpha: 1.0).cgColor
+        btn.borderWidth = 1.0
+        btn.borderColor = NSColor.black.cgColor
+        btn.shadowColor = NSColor.black.cgColor
+        btn.shadowOpacity = 0.35
+        btn.shadowRadius = 6
+        btn.shadowOffset = CGSize(width: 1, height: 3)
+        btn.contentsScale = scale
+        addBevel(to: btn, size: rect.size, inset: 1, scale: scale)
 
         let txt = CATextLayer()
-        txt.string = title
-        txt.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        txt.string = label
+        txt.font = NSFont(name: "Arial-BoldMT", size: 12) ?? NSFont.boldSystemFont(ofSize: 12)
         txt.fontSize = 12
+        txt.foregroundColor = NSColor.black.cgColor
         txt.alignmentMode = .center
-        txt.truncationMode = .end
         txt.contentsScale = scale
-        txt.frame = CGRect(x: 62, y: 5, width: max(10, frame.width - 74), height: 18)
-        bar.addSublayer(txt)
+        txt.frame = CGRect(x: 6, y: (rect.height - 15) / 2, width: rect.width - 12, height: 16)
+        btn.addSublayer(txt)
+        return btn
+    }
 
-        let contentRect = CGRect(x: 0, y: titleH, width: frame.width, height: frame.height - titleH)
-        if let gif = gif {
-            let imgLayer = CALayer()
-            imgLayer.frame = contentRect
-            imgLayer.contents = gif.frames[0]
-            imgLayer.contentsGravity = .resizeAspect
-            imgLayer.backgroundColor = NSColor.black.cgColor
-            imgLayer.contentsScale = scale
-            if let anim = anim {
-                imgLayer.add(anim, forKey: "gif")
-            }
-            body.addSublayer(imgLayer)
-        } else {
-            let cardTxt = CATextLayer()
-            cardTxt.string = title
-            cardTxt.font = NSFont(name: "Georgia-BoldItalic", size: 26) ?? NSFont.boldSystemFont(ofSize: 26)
-            cardTxt.fontSize = 26
-            cardTxt.foregroundColor = NSColor(calibratedRed: 0.965, green: 0.769, blue: 0.282, alpha: 1.0).cgColor
-            cardTxt.alignmentMode = .center
-            cardTxt.contentsScale = scale
-            cardTxt.frame = CGRect(x: 8, y: titleH + (contentRect.height - 34) / 2, width: frame.width - 16, height: 36)
-            body.addSublayer(cardTxt)
+    // Choreographed scattered Cinco 2.5 positions inspired by celeryman.alexmeub.com
+    private static let scatterSlots: [(CGFloat, CGFloat, Bool)] = [
+        (0.50, 0.28, false),
+        (0.71, 0.48, true),
+        (0.30, 0.50, true),
+        (0.18, 0.42, true),
+        (0.82, 0.38, true),
+        (0.45, 0.52, false),
+        (0.28, 0.24, false),
+        (0.72, 0.24, false),
+        (0.58, 0.58, true),
+        (0.22, 0.64, false),
+        (0.78, 0.64, false),
+        (0.40, 0.22, true),
+        (0.61, 0.28, true),
+        (0.34, 0.62, true),
+        (0.67, 0.60, true),
+        (0.50, 0.56, false),
+        (0.20, 0.28, true),
+        (0.80, 0.50, true),
+        (0.38, 0.40, false),
+        (0.62, 0.42, false),
+    ]
+
+    private func tileRectForIndex(_ idx: Int, clip: (GifData, CAKeyframeAnimation?)?, count: Int) -> CGRect {
+        let chromeW: CGFloat = 10
+        let chromeH: CGFloat = 32
+        let sw = activeScreenFrame.width
+        let sh = activeScreenFrame.height
+        let usableH = (count > 1) ? max(320, sh - 190) : sh
+
+        if count == 1 {
+            let cw = max(180, clip?.0.width ?? 360)
+            let ch = max(140, clip?.0.height ?? 200)
+            let tw = cw + chromeW
+            let th = ch + chromeH
+            return CGRect(x: round((sw - tw) / 2), y: round(max(40, sh / 5)), width: tw, height: th)
         }
 
-        let handle = TileHandle(
-            outer: outer, body: body, bar: bar, dots: dots,
-            titleLayer: txt, closeCross: closeCross, closeDotRect: closeDotRect
-        )
-        setActiveStyle(handle, active: true)
-        return handle
+        let slot = OverlayController.scatterSlots[idx % OverlayController.scatterSlots.count]
+        let ring = idx / OverlayController.scatterSlots.count
+        let isPortrait = slot.2
+        let baseW: CGFloat = isPortrait ? 196 : 296
+        let baseH: CGFloat = isPortrait ? 286 : 210
+        let tw = baseW + chromeW
+        let th = baseH + chromeH
+
+        let jx = CGFloat((ring * 31 + idx * 7) % 41 - 20) * (ring > 0 ? 1.3 : 0.35)
+        let jy = CGFloat((ring * 23 + idx * 11) % 31 - 15) * (ring > 0 ? 1.3 : 0.35)
+        let x = min(max(36, round(slot.0 * sw - tw / 2 + jx)), max(36, sw - tw - 36))
+        let y = min(max(36, round(slot.1 * usableH - th / 2 + jy)), max(36, usableH - th + 65))
+        return CGRect(x: x, y: y, width: tw, height: th)
+    }
+
+    private func spawnTileAt(_ idx: Int, title: String) {
+        guard let view = rootView else { return }
+        let clip: (GifData, CAKeyframeAnimation?)? = loadedClips.isEmpty ? nil : loadedClips[idx % loadedClips.count]
+        let rect = tileRectForIndex(idx, clip: clip, count: max(2, activeReq?.count ?? 2))
+        let tile = makeGifTile(frame: rect, title: title, clip: clip, scale: activeScale)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let prev = view.tiles.last {
+            setCincoActive(prev, active: false)
+        }
+        if let term = view.terminalLayer {
+            view.layer?.insertSublayer(tile.outer, below: term)
+        } else {
+            view.layer?.addSublayer(tile.outer)
+        }
+        view.tiles.append(tile)
+        CATransaction.commit()
+    }
+
+    private func kick4d3d3d3() {
+        guard isVisible, let req = activeReq else { return }
+        fourDLevel += 1
+        let msg = fourDLevel == 1 ? "4d3d3d3 engaged." : "4d3d3d3 MAXIMUM (x\(fourDLevel))."
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        terminalTextLayer?.string = msg
+        CATransaction.commit()
+
+        let burst = 8
+        let startIdx = spawnedCount
+        spawnedCount += burst
+        for k in 0..<burst {
+            let tileIdx = startIdx + k
+            let item = DispatchWorkItem { [weak self] in
+                guard let self = self, self.isVisible else { return }
+                self.spawnTileAt(tileIdx, title: req.title)
+            }
+            pendingWork.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(55 * k), execute: item)
+        }
+    }
+
+    private func clearAllLayers(_ view: CascadeView) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for t in view.tiles { t.outer.removeFromSuperlayer() }
+        view.tiles.removeAll()
+        view.terminalLayer?.removeFromSuperlayer()
+        view.terminalLayer = nil
+        fourDBtnLayer?.removeFromSuperlayer()
+        fourDBtnLayer = nil
+        dismissBtnLayer?.removeFromSuperlayer()
+        dismissBtnLayer = nil
+        terminalTextLayer = nil
+        view.fourDBtnRect = .zero
+        view.dismissBtnRect = .zero
+        CATransaction.commit()
     }
 
     func show(_ req: ShowRequest) {
@@ -367,59 +577,95 @@ final class OverlayController {
         idleWork?.cancel()
         idleWork = nil
 
-        let loaded = cache.load(path: req.gifPath, maxW: req.boxW, maxH: req.boxH)
-        let gif = loaded?.0
-        let anim = loaded?.1
+        activeReq = req
+        fourDLevel = 0
+        loadedClips = req.gifPaths.compactMap { cache.load(path: $0, maxW: max(req.boxW, 300), maxH: max(req.boxH, 320)) }
 
         let screen = activeScreen()
-        let scale = screen.backingScaleFactor
+        activeScreenFrame = screen.visibleFrame
+        activeScale = screen.backingScaleFactor
         let (win, view) = ensureWindow(for: screen)
+        clearAllLayers(view)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for t in view.tiles { t.outer.removeFromSuperlayer() }
-        view.tiles.removeAll()
-        CATransaction.commit()
-
-        let titleH: CGFloat = 26
-        let contentW = gif?.width ?? 360
-        let contentH = gif?.height ?? 200
-        let tileW = max(contentW, 180)
-        let tileH = contentH + titleH
         let count = max(1, min(40, req.count))
-        let dx: CGFloat = count > 1 ? 28 : 0
-        let dy: CGFloat = count > 1 ? 22 : 0
-        let screenFrame = screen.visibleFrame
-        let x0 = max(12, (screenFrame.width - tileW - dx * CGFloat(count - 1)) / 2)
-        let y0 = count > 1
-            ? max(12, (screenFrame.height - tileH - dy * CGFloat(count - 1)) / 2)
-            : max(40, screenFrame.height / 5)
+        spawnedCount = count
+        let showTerminal = (count > 1) || !req.message.isEmpty
 
-        func spawnOne(_ i: Int) {
-            let rect = CGRect(x: x0 + dx * CGFloat(i), y: y0 + dy * CGFloat(i), width: tileW, height: tileH)
-            let tile = makeTile(frame: rect, title: req.title, gif: gif, anim: anim, scale: scale)
+        if showTerminal {
+            let sw = activeScreenFrame.width
+            let sh = activeScreenFrame.height
+            let termW = min(680, sw - 60)
+            let termH: CGFloat = 104
+            let termX = round((sw - termW) / 2)
+            let termY = round(sh - termH - 110)
+            let termRect = CGRect(x: termX, y: termY, width: termW, height: termH)
+
+            let termHandle = makeCincoFrame(frame: termRect, title: "Paul's COMPUTER", active: true, scale: activeScale) { wrapper, innerRect in
+                wrapper.backgroundColor = NSColor.black.cgColor
+                wrapper.borderColor = NSColor.black.cgColor
+                let txt = CATextLayer()
+                txt.string = req.message.isEmpty ? "Yes, Paul." : req.message
+                txt.font = NSFont(name: "Menlo", size: 19) ?? NSFont.monospacedSystemFont(ofSize: 19, weight: .medium)
+                txt.fontSize = 19
+                txt.foregroundColor = NSColor.white.cgColor
+                txt.alignmentMode = .left
+                txt.isWrapped = true
+                txt.contentsScale = activeScale
+                txt.frame = CGRect(x: 12, y: 10, width: innerRect.width - 24, height: innerRect.height - 20)
+                wrapper.addSublayer(txt)
+                self.terminalTextLayer = txt
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if let prev = view.tiles.last {
-                setActiveStyle(prev, active: false)
-            }
-            view.layer?.addSublayer(tile.outer)
-            view.tiles.append(tile)
+            view.layer?.addSublayer(termHandle.outer)
+            view.terminalLayer = termHandle.outer
+
+            let btnY = termY + termH + 10
+            let btnH: CGFloat = 34
+            let b1W: CGFloat = 178
+            let b2W: CGFloat = 132
+            let gap: CGFloat = 12
+            let startX = round((sw - (b1W + gap + b2W)) / 2)
+            let b1Rect = CGRect(x: startX, y: btnY, width: b1W, height: btnH)
+            let b2Rect = CGRect(x: startX + b1W + gap, y: btnY, width: b2W, height: btnH)
+            let b1 = makeRetroButton(rect: b1Rect, label: "Kick up the 4d3d3d3", scale: activeScale)
+            let b2 = makeRetroButton(rect: b2Rect, label: "Dismiss (Esc)", scale: activeScale)
+            view.layer?.addSublayer(b1)
+            view.layer?.addSublayer(b2)
+            fourDBtnLayer = b1
+            dismissBtnLayer = b2
+            view.fourDBtnRect = b1Rect
+            view.dismissBtnRect = b2Rect
             CATransaction.commit()
         }
 
         win.orderFrontRegardless()
         isVisible = true
-        spawnOne(0)
 
-        let staggerMs = 60
-        for i in 1..<count {
-            let item = DispatchWorkItem { [weak self] in
-                guard self != nil else { return }
-                spawnOne(i)
+        if count == 1 {
+            let clip = loadedClips.first
+            let rect = tileRectForIndex(0, clip: clip, count: 1)
+            let tile = makeGifTile(frame: rect, title: req.title, clip: clip, scale: activeScale)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let term = view.terminalLayer {
+                view.layer?.insertSublayer(tile.outer, below: term)
+            } else {
+                view.layer?.addSublayer(tile.outer)
             }
-            pendingWork.append(item)
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(staggerMs * i), execute: item)
+            view.tiles.append(tile)
+            CATransaction.commit()
+        } else {
+            spawnTileAt(0, title: req.title)
+            let staggerMs = 70
+            for i in 1..<count {
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.isVisible else { return }
+                    self.spawnTileAt(i, title: req.title)
+                }
+                pendingWork.append(item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(staggerMs * i), execute: item)
+            }
         }
 
         if req.closeAfter > 0 {
@@ -432,11 +678,7 @@ final class OverlayController {
     func dismiss() {
         cancelPending()
         if let view = rootView {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            for t in view.tiles { t.outer.removeFromSuperlayer() }
-            view.tiles.removeAll()
-            CATransaction.commit()
+            clearAllLayers(view)
         }
         window?.orderOut(nil)
         isVisible = false
@@ -502,7 +744,6 @@ final class SocketServer {
             while true {
                 let cfd = accept(fd, nil, nil)
                 if cfd < 0 { break }
-                // macOS accept() inherits O_NONBLOCK from listenFD; make client fd blocking with a short recv timeout
                 _ = fcntl(cfd, F_SETFL, 0)
                 var tv = timeval(tv_sec: 0, tv_usec: 250_000)
                 _ = setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -520,13 +761,20 @@ final class SocketServer {
                     DispatchQueue.main.async { onQuit() }
                     continue
                 }
+                var paths: [String] = []
+                if let list = obj["gifs"] as? [String] {
+                    paths = list.filter { !$0.isEmpty }
+                } else if let single = obj["gif"] as? String, !single.isEmpty {
+                    paths = [single]
+                }
                 let req = ShowRequest(
-                    gifPath: obj["gif"] as? String ?? "",
+                    gifPaths: paths,
                     title: obj["title"] as? String ?? "Celery Man",
                     boxW: CGFloat((obj["w"] as? NSNumber)?.doubleValue ?? 240),
                     boxH: CGFloat((obj["h"] as? NSNumber)?.doubleValue ?? 360),
                     count: (obj["count"] as? NSNumber)?.intValue ?? 1,
-                    closeAfter: (obj["close_after"] as? NSNumber)?.doubleValue ?? 0
+                    closeAfter: (obj["close_after"] as? NSNumber)?.doubleValue ?? 0,
+                    message: obj["message"] as? String ?? ""
                 )
                 DispatchQueue.main.async { onRequest(req) }
             }
@@ -549,13 +797,16 @@ final class SocketServer {
 
 func parseRequest(_ args: [String]) -> ShowRequest? {
     guard args.count >= 6 else { return nil }
+    let rawGifs = args[0]
+    let paths = rawGifs.isEmpty ? [] : rawGifs.split(separator: "\u{1F}").map(String.init).filter { !$0.isEmpty }
     return ShowRequest(
-        gifPath: args[0],
+        gifPaths: paths,
         title: args[1],
         boxW: CGFloat(Double(args[2]) ?? 240),
         boxH: CGFloat(Double(args[3]) ?? 360),
         count: Int(args[4]) ?? 1,
-        closeAfter: Double(args[5]) ?? 0
+        closeAfter: Double(args[5]) ?? 0,
+        message: args.count >= 7 ? args[6] : ""
     )
 }
 
@@ -585,7 +836,6 @@ if let sock = daemonSock {
     }
 }
 
-// Clean up socket on SIGTERM / SIGINT
 signal(SIGTERM, SIG_IGN)
 signal(SIGINT, SIG_IGN)
 let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -611,7 +861,7 @@ if let initial = parseRequest(reqArgs) {
         controller.show(initial)
     }
 } else if daemonSock == nil {
-    fputs("usage: celebrate_mac [--daemon sock] <gif> <title> <w> <h> <count> <close_after>\n", stderr)
+    fputs("usage: celebrate_mac [--daemon sock] <gifs> <title> <w> <h> <count> <close_after> [message]\n", stderr)
     exit(2)
 }
 
