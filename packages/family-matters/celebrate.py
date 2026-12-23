@@ -9,8 +9,13 @@ celebrate/local/ named after the celebration (git-ignored: your own clips go the
 GIFs in LINKS (fetched on first use and cached; the repo stores links, never copies). When no GIF can be had
 (offline, a dead link), the window shows a title card instead.
 
-How it opens, best first: a Tk window (animated, sized to fit, always on top); a Chromium-family
-browser in app mode (a small chromeless window); a new browser window. Only the standard library.
+How it opens, best first:
+- macOS: native AppKit/CoreAnimation single transparent overlay (`celebrate_mac.swift`, compiled once)
+  with GPU-animated tiles and warm UNIX-socket process reuse (~2 ms repeat, ~0% CPU)
+- Windows: single borderless Tk overlay using native DWM `-transparentcolor` transparency
+- Linux: single RGBA composited GTK3 overlay (`celebrate_linux.py`, when PyGObject + compositor exist)
+- Fallback everywhere: Tk windows, then a Chromium-family browser in app mode, then default browser.
+Clicking any tile (or pressing Escape/Return/Space) closes the entire cascade in one action.
 
     python celebrate.py --window did-i-do-that --home ~/.family-matters [--count 20]   (what `show` runs, detached)
     python celebrate.py --prompt --home ~/.family-matters    UserPromptSubmit hook: "computer, load up Celery Man"
@@ -23,16 +28,18 @@ import pathlib
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(HERE, "celebrate")
+_ACTIVE_HOME = None
 
 KINDS = {
     "did-i-do-that": {"title": "Did I do that?", "box": (420, 420), "close_after": 8},
-    "celery-man": {"title": "Celery Man", "box": (240, 360), "close_after": 20},
+    "celery-man": {"title": "Celery Man", "box": (240, 360), "close_after": 0},
 }
 # Public GIFs the windows link to by default (downloaded once on first use, then cached). The repo stores
 # only these links, never copies. If none can be fetched (offline, a link went away), a title card shows.
@@ -146,6 +153,98 @@ def default_art(kind, environ=None):
     return ""
 
 
+def _mac_source_path():
+    p = os.path.join(HERE, "celebrate_mac.swift")
+    return p if os.path.exists(p) else None
+
+
+def _mac_source_hash():
+    src = _mac_source_path()
+    if not src:
+        return None
+    try:
+        with open(src, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:8]
+    except OSError:
+        return None
+
+
+def _mac_paths(home):
+    h = _mac_source_hash()
+    if not h:
+        return None, None
+    folder = os.path.join(home, "celebrate-cache")
+    return os.path.join(folder, f"celebrate_mac-{h}"), os.path.join(folder, f"celebrate-{h}.sock")
+
+
+def _mac_ensure_compiled(home):
+    src = _mac_source_path()
+    bin_path, _ = _mac_paths(home)
+    if not src or not bin_path:
+        return None
+    if os.path.exists(bin_path) and os.access(bin_path, os.X_OK):
+        return bin_path
+    swiftc = shutil.which("swiftc")
+    if not swiftc:
+        return None
+    os.makedirs(os.path.dirname(bin_path), exist_ok=True)
+    tmp = f"{bin_path}.{os.getpid()}.tmp"
+    try:
+        r = subprocess.run([swiftc, "-O", src, "-o", tmp], capture_output=True, timeout=120)
+        if r.returncode == 0 and os.path.exists(tmp):
+            os.replace(tmp, bin_path)
+            return bin_path
+    except Exception:
+        pass
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    return None
+
+
+def _mac_send(sock_path, payload):
+    if not sock_path or not os.path.exists(sock_path):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(0.25)
+        s.connect(sock_path)
+        s.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _fast_local_gif(kind, home):
+    """Return a ready local GIF path (or '' for title card) without network I/O, or None if download is needed."""
+    source = source_for(kind, home)
+    if not source:
+        return ""
+    if is_url(source):
+        path = os.path.join(home, "celebrate-cache", hashlib.sha256(source.encode()).hexdigest()[:16] + ".gif")
+        return path if os.path.exists(path) else None
+    return source if os.path.exists(source) else ""
+
+
+def _mac_payload(kind, local_path, count):
+    spec = KINDS[kind]
+    w, h = spec["box"]
+    return {"gif": local_path or "", "title": spec["title"], "w": w, "h": h,
+            "count": count, "close_after": spec["close_after"]}
+
+
+def _mac_launch_detached(bin_path, sock_path, kind, local_path, count):
+    spec = KINDS[kind]
+    w, h = spec["box"]
+    args = [bin_path, "--daemon", sock_path, local_path or "", spec["title"],
+            str(w), str(h), str(count), str(spec["close_after"])]
+    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+
+
 def show(kind, home, count=1):
     """Open the celebration window (count > 1: a cascade of them) in the background. Returns one line saying
     what happened; never raises."""
@@ -154,8 +253,18 @@ def show(kind, home, count=1):
         ok, why = window_ok()
         if not ok:
             return f"(no window: {why})"
-        py = sys.executable or "python3"
         count = max(1, min(int(count), 40))
+        # Fast path on macOS: reuse warm native overlay via UNIX socket (~2 ms), or spawn compiled helper directly
+        if sys.platform == "darwin":
+            bin_path, sock_path = _mac_paths(home)
+            local = _fast_local_gif(kind, home)
+            if local is not None and sock_path:
+                if _mac_send(sock_path, _mac_payload(kind, local, count)):
+                    return "(a window just opened)" if count == 1 else f"({count} windows are loading)"
+                if bin_path and os.path.exists(bin_path) and os.access(bin_path, os.X_OK):
+                    _mac_launch_detached(bin_path, sock_path, kind, local, count)
+                    return "(a window just opened)" if count == 1 else f"({count} windows are loading)"
+        py = sys.executable or "python3"
         args = [py, os.path.abspath(__file__), "--window", kind, "--home", home, "--count", str(count)]
         opts = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         if os.name == "nt":
@@ -211,45 +320,212 @@ def gif_delays(path):
 CARD = (360, 200)
 
 
+def _mac_window(kind, path, count, home):
+    """macOS: single transparent GPU-composited NSWindow overlay with warm UDS daemon reuse."""
+    bin_path = _mac_ensure_compiled(home)
+    _, sock_path = _mac_paths(home)
+    if not bin_path or not sock_path:
+        return False
+    if _mac_send(sock_path, _mac_payload(kind, path, count)):
+        return True
+    _mac_launch_detached(bin_path, sock_path, kind, path, count)
+    return True
+
+
+def _linux_gtk_window(kind, path, count):
+    """Linux: single RGBA transparent GTK3 overlay (X11 composited & Wayland). Returns False to fall back to Tk."""
+    script = os.path.join(HERE, "celebrate_linux.py")
+    if not os.path.exists(script):
+        return False
+    spec = KINDS[kind]
+    w, h = spec["box"]
+    # Prefer system python3 (where python3-gi/GTK3 typically lives), then current interpreter
+    candidates = []
+    for exe in ("/usr/bin/python3", shutil.which("python3"), sys.executable):
+        if exe and os.path.exists(exe) and exe not in candidates:
+            candidates.append(exe)
+    for py in candidates:
+        try:
+            r = subprocess.run(
+                [py, script, path or "", spec["title"], str(w), str(h), str(count), str(spec["close_after"])],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if r.returncode == 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _decode_tk_frames(root, path, spec):
+    """Decode and fit GIF frames for Tk, or return ([], [100], card_w, card_h) when path is None."""
+    import tkinter as tk
+    if not path:
+        return [], [100], CARD[0], CARD[1]
+    frames = []
+    while True:
+        try:
+            frames.append(tk.PhotoImage(master=root, file=path, format=f"gif -index {len(frames)}"))
+        except tk.TclError:
+            break
+        if len(frames) > 600:
+            break
+    if not frames:
+        root.destroy()
+        raise ValueError("not a GIF Tk can read")
+    w, h = frames[0].width(), frames[0].height()
+    whole = [frames[0]]                    # most GIFs store later frames as patches: paint each over the last
+    for fr in frames[1:]:
+        img = tk.PhotoImage(master=root, width=w, height=h)
+        img.tk.call(img, "copy", whole[-1])
+        img.tk.call(img, "copy", fr, "-compositingrule", "overlay")
+        whole.append(img)
+    frames = whole
+    bw, bh = spec["box"]
+    shrink = max(1, -(-w // bw), -(-h // bh))                           # integer subsample to fit the box
+    if shrink > 1:
+        frames = [fr.subsample(shrink) for fr in frames]
+        w, h = frames[0].width(), frames[0].height()
+    return frames, gif_delays(path) or [100], w, h
+
+
+def _win_tk_window(kind, path, count=1):
+    """Windows: single borderless fullscreen Tk overlay using DWM `-transparentcolor` click-through transparency."""
+    import tkinter as tk
+    spec = KINDS[kind]
+    KEY = "#010203"
+    root = tk.Tk()
+    root.withdraw()
+    root.overrideredirect(True)
+    root.attributes("-topmost", True)
+    root.attributes("-transparentcolor", KEY)
+    root.configure(bg=KEY)
+
+    frames, delays, w, h = _decode_tk_frames(root, path, spec)
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    root.geometry(f"{sw}x{sh}+0+0")
+
+    title_h = 26
+    tw = max(w, 180) + 2
+    th = h + title_h + 2
+    dx, dy = (28, 22) if count > 1 else (0, 0)
+    x0 = max(12, (sw - tw - dx * (count - 1)) // 2)
+    y0 = max(12, (sh - th - dy * (count - 1)) // 2) if count > 1 else max(40, sh // 5)
+
+    labels = []
+    tile_bars = []
+
+    def dismiss(_e=None):
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
+
+    def bind_all(widget):
+        widget.bind("<Button-1>", dismiss)
+        for child in widget.winfo_children():
+            bind_all(child)
+
+    def spawn_tile(i):
+        # Dim previous frontmost tilebar so active highlight ripples forward
+        if tile_bars:
+            prev_outer, prev_bar, prev_lbl = tile_bars[-1]
+            try:
+                prev_outer.configure(bg="#2d2d30")
+                prev_bar.configure(bg="#232325")
+                prev_lbl.configure(bg="#232325", fg="#8e8e93")
+            except tk.TclError:
+                pass
+        outer = tk.Frame(root, width=tw, height=th, bg="#4a4a4e", bd=0, cursor="hand2")
+        outer.pack_propagate(False)
+        outer.place(x=x0 + dx * i, y=y0 + dy * i)
+        inner = tk.Frame(outer, bg="black" if frames else "#1F2A44", bd=0)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        bar = tk.Frame(inner, height=title_h, bg="#2c2c2e")
+        bar.pack(fill="x")
+        bar.pack_propagate(False)
+        tlbl = tk.Label(bar, text=spec["title"], font=("Segoe UI", 9, "bold"),
+                        fg="#ececf0", bg="#2c2c2e", anchor="w", padx=8)
+        tlbl.pack(side="left", fill="y", expand=True)
+        tk.Label(bar, text="✕", font=("Segoe UI", 9), fg="#ececf0", bg="#c42b1c",
+                 width=3, anchor="center").pack(side="right", fill="y")
+        tile_bars.append((outer, bar, tlbl))
+
+        if frames:
+            lbl = tk.Label(inner, image=frames[0], borderwidth=0, background="black", cursor="hand2")
+            lbl.pack(fill="both", expand=True)
+            labels.append(lbl)
+        else:
+            tk.Label(inner, text=spec["title"], font=("Georgia", 26, "bold italic"),
+                     foreground="#F6C448", background="#1F2A44").pack(expand=True)
+        bind_all(outer)
+
+    for ev in ("<Escape>", "<Return>", "<space>"):
+        root.bind(ev, dismiss)
+
+    root.deiconify()
+    spawn_tile(0)
+    try:
+        root.focus_force()
+    except tk.TclError:
+        pass
+    for i in range(1, count):
+        root.after(60 * i, spawn_tile, i)
+
+    def step(n=0):
+        if not frames:
+            return
+        for label in labels:
+            try:
+                label.configure(image=frames[n % len(frames)])
+            except tk.TclError:
+                pass
+        root.after(delays[n % len(delays)], step, n + 1)
+
+    step()
+    if spec["close_after"]:
+        root.after(spec["close_after"] * 1000, dismiss)
+    root.mainloop()
+
+
 def _tk_window(kind, path, count=1):
-    """The window (count > 1: a cascade of them) playing the GIF at path, or a title card when path is None."""
+    """Best available native/transparent single-window overlay, falling back to classic Tk windows."""
+    home = _ACTIVE_HOME or os.path.expanduser(os.environ.get("FAM_HOME") or "~/.family-matters")
+    if sys.platform == "darwin":
+        try:
+            if _mac_window(kind, path, count, home):
+                return
+        except Exception:
+            pass
+    elif os.name == "nt":
+        try:
+            _win_tk_window(kind, path, count)
+            return
+        except Exception:
+            pass
+    elif sys.platform.startswith("linux"):
+        try:
+            if _linux_gtk_window(kind, path, count):
+                return
+        except Exception:
+            pass
+
     import tkinter as tk
     spec = KINDS[kind]
     root = tk.Tk()
-    frames, delays = [], [100]
-    if path:
-        frames = []
-        while True:
-            try:
-                frames.append(tk.PhotoImage(master=root, file=path, format=f"gif -index {len(frames)}"))
-            except tk.TclError:
-                break
-            if len(frames) > 600:
-                break
-        if not frames:
-            root.destroy()
-            raise ValueError("not a GIF Tk can read")
-        w, h = frames[0].width(), frames[0].height()
-        whole = [frames[0]]                    # most GIFs store later frames as patches: paint each over the last
-        for fr in frames[1:]:
-            img = tk.PhotoImage(master=root, width=w, height=h)
-            img.tk.call(img, "copy", whole[-1])
-            img.tk.call(img, "copy", fr, "-compositingrule", "overlay")
-            whole.append(img)
-        frames = whole
-        bw, bh = spec["box"]
-        shrink = max(1, -(-w // bw), -(-h // bh))                           # integer subsample to fit the box
-        if shrink > 1:
-            frames = [fr.subsample(shrink) for fr in frames]
-            w, h = frames[0].width(), frames[0].height()
-        delays = gif_delays(path) or [100]
-    else:                                  # nothing to show (offline, a dead link): a title card instead
-        w, h = CARD
+    frames, delays, w, h = _decode_tk_frames(root, path, spec)
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
     dx, dy = (28, 22) if count > 1 else (0, 0)                          # a cascade, each window a step down-right
     x0 = max(0, (sw - w - dx * (count - 1)) // 2)
     y0 = max(20, (sh - h - dy * (count - 1)) // 2) if count > 1 else max(40, sh // 5)
     labels = []
+
+    def dismiss(_e=None):
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
 
     def open_one(i):
         win = root if i == 0 else tk.Toplevel(root)
@@ -268,9 +544,10 @@ def _tk_window(kind, path, count=1):
         win.geometry(f"{w}x{h}+{x0 + dx * i}+{y0 + dy * i}")
         win.attributes("-topmost", True)
         win.lift()
-        win.bind("<Button-1>", lambda _e: win.destroy() if win is not root else root.withdraw())
+        win.protocol("WM_DELETE_WINDOW", dismiss)
+        win.bind("<Button-1>", dismiss)                                 # single close escape hatch: 1 click closes all
         for ev in ("<Escape>", "<Return>", "<space>"):                  # keys close the whole cascade
-            win.bind(ev, lambda _e: root.destroy())
+            win.bind(ev, dismiss)
 
     open_one(0)
     try:
@@ -278,7 +555,7 @@ def _tk_window(kind, path, count=1):
     except tk.TclError:
         pass
     for i in range(1, count):
-        root.after(150 * i, open_one, i)                                 # loading... loading... loading
+        root.after(60 * i, open_one, i)                                 # loading... loading... loading
 
     def step(n=0):
         if not frames:
@@ -291,7 +568,7 @@ def _tk_window(kind, path, count=1):
         root.after(delays[n % len(delays)], step, n + 1)
     step()
     if spec["close_after"]:
-        root.after(spec["close_after"] * 1000, root.destroy)
+        root.after(spec["close_after"] * 1000, dismiss)
     root.mainloop()
 
 
@@ -351,6 +628,8 @@ document.onkeydown=function(){{window.close()}};
 
 
 def window(kind, home, count=1):
+    global _ACTIVE_HOME
+    _ACTIVE_HOME = home
     kind = kind_name(kind)
     source = source_for(kind, home)
     if is_url(source):

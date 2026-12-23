@@ -174,3 +174,46 @@ def test_the_prompt_hook_never_gets_in_the_way():
     assert r.returncode == 0 and r.stdout == "", r
     code, out = run(["celery-man", "--count", "20"], tempfile.mkdtemp())
     assert code == 0 and "no window" in out, out
+
+
+def test_cross_platform_single_window_and_escape_hatch():
+    import py_compile, socket, threading
+    # Celery Man stays open until dismissed with the single close escape hatch (no auto-close timeout)
+    assert celebrate.KINDS["celery-man"]["close_after"] == 0
+    assert celebrate.KINDS["did-i-do-that"]["close_after"] == 8
+    # Linux GTK3 overlay script compiles cleanly on all platforms
+    linux_helper = os.path.join(HERE, "celebrate_linux.py")
+    assert os.path.exists(linux_helper)
+    py_compile.compile(linux_helper, doraise=True)
+    # macOS Swift helper source exists and hashes deterministically
+    assert os.path.exists(os.path.join(HERE, "celebrate_mac.swift"))
+    h = celebrate._mac_source_hash()
+    assert h and len(h) == 8
+    # Fast local GIF resolution returns cached path without network I/O
+    home = tempfile.mkdtemp()
+    art = tempfile.mkdtemp()
+    gif = os.path.join(art, "dance.gif")
+    with open(gif, "wb") as f:
+        f.write(b"GIF89a" + b"\0" * 20)
+    celebrate.save_config(home, {"celery-man": [gif]})
+    assert celebrate._fast_local_gif("celery-man", home) == gif
+    # UNIX socket warm-reuse payload transport (POSIX)
+    if hasattr(socket, "AF_UNIX"):
+        sock_path = os.path.join(home, "test.sock")
+        received = []
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        srv.listen(1)
+
+        def accept_one():
+            conn, _ = srv.accept()
+            with conn:
+                received.append(conn.recv(4096).decode("utf-8"))
+            srv.close()
+
+        t = threading.Thread(target=accept_one, daemon=True)
+        t.start()
+        payload = celebrate._mac_payload("celery-man", gif, 20)
+        assert celebrate._mac_send(sock_path, payload) is True
+        t.join(timeout=2)
+        assert received and json.loads(received[0]) == payload

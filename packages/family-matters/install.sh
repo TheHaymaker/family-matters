@@ -11,6 +11,7 @@
 # all), with a symlink left behind; `ens` becomes a shim for `fam`; the old skills, SessionStart hook
 # and MCP registration are swapped for the new ones. Old command names keep working as aliases.
 set -euo pipefail
+unset PYTHONPATH
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OLD_HOME="$HOME/.ensemble"
@@ -53,7 +54,8 @@ fi
 
 echo "-> app in $APP"
 mkdir -p "$APP" "$BIN" "$SKILLS"
-for f in "$SRC"/*.py "$SRC/requirements.txt" "$SRC/README.md"; do
+for f in "$SRC"/*.py "$SRC"/*.swift "$SRC/requirements.txt" "$SRC/README.md"; do
+  [ -e "$f" ] || continue
   case "$(basename "$f")" in test_*|simulate.py|compare.py|calibrate.py) continue ;; esac
   cp "$f" "$APP/"
 done
@@ -61,6 +63,16 @@ rm -f "$APP/ens.py"                                 # renamed to fam.py
 mkdir -p "$APP/celebrate/local"                     # your own celebration clips, if any
 rm -f "$APP"/celebrate/did-i-do-that.gif "$APP"/celebrate/celery-man.gif   # drawn art from an earlier version
 find "$SRC/celebrate/local" -maxdepth 1 -name '*.gif' -exec cp {} "$APP/celebrate/local/" \; 2>/dev/null || true
+
+if [ "$(uname -s)" = "Darwin" ] && [ -f "$APP/celebrate_mac.swift" ] && command -v swiftc >/dev/null 2>&1; then
+  MAC_HASH="$(shasum -a 256 "$APP/celebrate_mac.swift" | cut -c1-8)"
+  MAC_BIN="$HOME_DIR/celebrate-cache/celebrate_mac-$MAC_HASH"
+  if [ ! -x "$MAC_BIN" ]; then
+    echo "-> compiling macOS transparent overlay helper"
+    mkdir -p "$HOME_DIR/celebrate-cache"
+    swiftc -O "$APP/celebrate_mac.swift" -o "$MAC_BIN.tmp" && mv "$MAC_BIN.tmp" "$MAC_BIN" || rm -f "$MAC_BIN.tmp"
+  fi
+fi
 
 if [ ! -x "$VENV/bin/python" ] || ! needs_310 "$VENV/bin/python"; then
   [ -e "$VENV" ] && echo "-> rebuilding $VENV (its python is older than 3.10)"
@@ -78,6 +90,7 @@ fi
 echo "-> command $BIN/fam (and $BIN/ens, the old name, as a shim)"
 cat > "$BIN/fam" <<EOF
 #!/bin/sh
+unset PYTHONPATH
 exec "$VENV/bin/python" "$APP/fam.py" "\$@"
 EOF
 cat > "$BIN/ens" <<EOF
@@ -93,6 +106,9 @@ for d in "$SRC"/claude/skills/*/; do
   s="$(basename "$d")"
   mkdir -p "$SKILLS/$s"
   cp "$d/SKILL.md" "$SKILLS/$s/SKILL.md"
+  if [ -d "$HOME/.hermes/skills/family-matters/$s" ]; then
+    cp "$d/SKILL.md" "$HOME/.hermes/skills/family-matters/$s/SKILL.md"
+  fi
 done
 for s in ensemble ensemble-night family-therapy; do  # old skills, if an earlier version installed them
   if [ -f "$SKILLS/$s/SKILL.md" ] && grep -Eq '^allowed-tools: Bash\((ens|fam) \*\)' "$SKILLS/$s/SKILL.md"; then
