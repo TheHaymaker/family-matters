@@ -21,6 +21,19 @@ BIN="$HOME/.local/bin"
 SKILLS="$HOME/.claude/skills"
 PY="${PYTHON:-python3}"
 
+# The app needs Python 3.10+ (it uses `X | None` annotations and current numpy wheels).
+# Take the first available interpreter new enough; fail loudly if there is none.
+needs_310() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; }
+if ! needs_310 "$PY"; then
+  for c in python3.14 python3.13 python3.12 python3.11 python3.10; do
+    if needs_310 "$c"; then PY="$c"; break; fi
+  done
+fi
+if ! needs_310 "$PY"; then
+  echo "!! no Python >= 3.10 found (tried $PY and python3.14..python3.10); install one or set PYTHON" >&2
+  exit 1
+fi
+
 want_hook=0; want_mcp=0
 for a in "$@"; do
   case "$a" in
@@ -49,7 +62,9 @@ mkdir -p "$APP/celebrate/local"                     # your own celebration clips
 rm -f "$APP"/celebrate/did-i-do-that.gif "$APP"/celebrate/celery-man.gif   # drawn art from an earlier version
 find "$SRC/celebrate/local" -maxdepth 1 -name '*.gif' -exec cp {} "$APP/celebrate/local/" \; 2>/dev/null || true
 
-if [ ! -x "$VENV/bin/python" ]; then
+if [ ! -x "$VENV/bin/python" ] || ! needs_310 "$VENV/bin/python"; then
+  [ -e "$VENV" ] && echo "-> rebuilding $VENV (its python is older than 3.10)"
+  rm -rf "$VENV"
   echo "-> python environment in $VENV"
   "$PY" -m venv "$VENV"
 fi
