@@ -32,7 +32,7 @@ ART = os.path.join(HERE, "celebrate")
 
 KINDS = {
     "did-i-do-that": {"title": "Did I do that?", "box": (420, 420), "close_after": 8},
-    "celery-man": {"title": "Celery Man", "box": (240, 360), "close_after": 0},
+    "celery-man": {"title": "Celery Man", "box": (240, 360), "close_after": 20},
 }
 # Public GIFs the windows link to by default (downloaded once on first use, then cached). The repo stores
 # only these links, never copies. If none can be fetched (offline, a link went away), a title card shows.
